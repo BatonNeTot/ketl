@@ -25,10 +25,31 @@ export fn resolve_target_if_needed(target: Target) => Target {
     return target;
 }
 
+#if #target == Target.X86_64_WINDOWS_CLANG {
+    #uninitialized
+    cexport __imp_GetModuleFileNameA: (raw, raw, u32) => u32;
+}
+
 export fn get_std_lib_path() => str {
-    
     #if #target == Target.X86_64_WINDOWS_CLANG {
-        return null;
+        capacity: u64 = 64;
+        cimport malloc(size: u64) => raw
+        buffer := malloc(capacity);
+
+        size := __imp_GetModuleFileNameA(null, buffer, capacity$cast(u32));
+
+        if (size == 0) {
+            cimport free(pointer: raw)
+            free(buffer);
+            return null;
+        }
+
+        import "__ketl_rt" take buffer_as_str
+        exe_path := buffer_as_str(buffer, size, capacity);
+
+        import "io"
+        exe_dir := io.get_dir(exe_path);
+        return exe_dir .. "/Lib";
     } #elif #target == Target.X86_64_SYSTEM_V_CLANG {
         return null;
     } #else {
