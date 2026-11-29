@@ -358,6 +358,7 @@ export class Abbreviation {
 
     fn get_hash(self: Abbreviation) => u64 {
         hash := self.tag$cast(u64);
+        hash = (hash << 1) ^ self.has_children$cast(u64);
         if (self.attrs != null) {
             for (header := self.attrs) {
                 hash = (hash << 2) ^ (header.attr << 1) ^ header.form;
@@ -368,6 +369,9 @@ export class Abbreviation {
 
     fn is_equal(lhs: Abbreviation, rhs: Abbreviation) => bool {
         if (lhs.tag != rhs.tag) {
+            return false;
+        }
+        if (lhs.has_children != rhs.has_children) {
             return false;
         }
 
