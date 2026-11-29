@@ -31,6 +31,8 @@ class Module {
     assembly_builder: Assembly.Builder;
     entry_assembly: Assembly;
     init_assembly: Assembly;
+    entry_hir: HIR;
+    init_hir: HIR;
     const_blocks: HIR.ConstBlock[];
     has_errors: bool;
     header_loaded: bool; // after preload
@@ -46,6 +48,23 @@ class Module {
         self.const_blocks = HIR.ConstBlock[0];
 
         return self;
+    }
+
+    export fn print_hir(module: Module) {
+        if (module.entry_hir != null) {
+            io.println("main:");
+            module.entry_hir->print();
+        }
+        if (module.init_hir != null) {
+            io.println(module.name .. "..init:");
+            module.init_hir->print();
+        }
+        for (compile_func_decl := module.compile_function_declarations) {
+            if (compile_func_decl.hir != null) {
+                io.println(compile_func_decl.assembly.func_name .. ":");
+                compile_func_decl.hir->print();
+            }
+        }
     }
 
     export fn print_asm(module: Module) {
@@ -149,6 +168,7 @@ class Module {
         import "parser" take Parser
         hir := Parser.build_hir(lexer, 0, lexer.tokens.size$cast(TokenIterator.Index), module.namespace, VariableDecl[0], Types.instance.type_void, 
             func_index, true, Compiler.instance.emit_debug_info, errors_accum);
+        module.init_hir = hir;
 
         //hir->print();
         
@@ -221,6 +241,7 @@ class Module {
             entry_hir := Parser.build_hir(entry_lexer, 0, entry_lexer.tokens.size$cast(TokenIterator.Index), 
                 module.namespace, parameters, return_type, 
                 entry_index, false, false, errors_accum);
+            module.entry_hir = entry_hir;
 
             //entry_hir->print();
 
@@ -286,6 +307,7 @@ class Module {
                 hir = Parser.build_hir(module.lexer, 
                     compile_function_declaration.start_pos, compile_function_declaration.end_pos, 
                     local_namespace, parameters, return_type, func_index, false, Compiler.instance.emit_debug_info, errors_accum);
+                compile_function_declaration.hir = hir;
                 
                 if (!errors_accum->check()) {
                     module.has_errors = true;

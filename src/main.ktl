@@ -21,6 +21,7 @@ class ArgsParser {
 
     op: Operation;
     state: State;
+    print_hir: bool;
 
     execution_script: str;
     
@@ -41,7 +42,7 @@ fn main(args: str[]) => i64 {
                 if (flag.size >= 6 && flag[:6] == "target") {
                     if (flag[6] != '=') {
                         io.errorln("Unknown flag '" .. flag .. "'");
-                        return -1;
+                        continue;
                     }
                     option := flag[7:];
                     switch (option) {
@@ -84,10 +85,14 @@ fn main(args: str[]) => i64 {
                         Compiler.instance.emit_debug_info = true;
                         continue;
                     }
+                    case 'H' => {
+                        parser.print_hir = true;
+                        continue;
+                    }
                 }
 
                 io.errorln("Unknown flag '" .. symbol .. "'");
-                return -1;
+                continue;
             }
 
             continue;
@@ -215,6 +220,10 @@ fn compile_asm_file(path: str, output_path: str) => bool {
 
     module->print_asm();
     io.stdout_redirect_restore();
+    
+    if (parser.print_hir) {
+        module->print_hir();
+    }
 
     return true;
 }

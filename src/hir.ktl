@@ -452,14 +452,14 @@ export class HIR {
     fn print_var(hir: HIR, var_id: HIR.VarId) {
         varr := hir.vars[var_id];
         switch (varr.kind) {
-            default => io.error("<unknown " .. varr.kind$cast(str) .. ">");
+            default => io.print("<unknown " .. varr.kind$cast(str) .. ">");
             case HIR.Var.Kind.Common => {
                 decl_id := varr$cast(HIR.VarCommon).decl;
                 decl := hir.decls[decl_id];
-                io.error(decl.name);
+                io.print(decl.name);
             }
-            case HIR.Var.Kind.Global => io.error(varr$cast(HIR.VarGlobal).node.name$cast(str));
-            case HIR.Var.Kind.Literal => io.error(varr$cast(HIR.VarLiteral).value$cast(str));
+            case HIR.Var.Kind.Global => io.print(varr$cast(HIR.VarGlobal).node.name$cast(str));
+            case HIR.Var.Kind.Literal => io.print(varr$cast(HIR.VarLiteral).value$cast(str));
             case HIR.Var.Kind.Cast => {
                 var_cast := varr$cast(HIR.VarCast);
                 hir->print_var(var_cast.casted);
@@ -468,7 +468,7 @@ export class HIR {
             case HIR.Var.Kind.Field => {
                 var_field := varr$cast(HIR.VarField);
                 hir->print_var(var_field.object);
-                io.error("." .. var_field.field);
+                io.print("." .. var_field.field);
             }
         }
     }
@@ -487,6 +487,13 @@ export class HIR {
             case HIR.Tag.MULTY             => return "*";
             case HIR.Tag.DIVIDE            => return "/";
             case HIR.Tag.MOD               => return "%";
+
+            case HIR.Tag.BITWISE_SHIFT_LEFT               => return "<<";
+            case HIR.Tag.BITWISE_SHIFT_RIGHT               => return ">>";   
+
+            case HIR.Tag.BITWISE_AND            => return "&";
+            case HIR.Tag.BITWISE_OR            => return "|";
+            case HIR.Tag.BITWISE_XOR            => return "^";       
             
             case HIR.Tag.EQUAL             => return "==";
             case HIR.Tag.NOT_EQUAL         => return "!=";
@@ -508,6 +515,9 @@ export class HIR {
             case HIR.Tag.ASSIGN_DIVIDE            => return "/=";
             case HIR.Tag.ASSIGN_MOD            => return "%=";
             
+            case HIR.Tag.ASSIGN_BITWISE_SHIFT_LEFT  => return "<<=";
+            case HIR.Tag.ASSIGN_BITWISE_SHIFT_RIGHT  => return ">>=";
+
             case HIR.Tag.ASSIGN_BITWISE_AND            => return "&=";
             case HIR.Tag.ASSIGN_BITWISE_OR            => return "|=";
             case HIR.Tag.ASSIGN_BITWISE_XOR            => return "^=";
@@ -519,11 +529,20 @@ export class HIR {
     fn print_instr(hir: HIR, instr: HIR.Instr) {
         switch (instr.tag) {
             default => {
-                io.error("unknown tag: ");
-                io.error(instr.tag$cast(str));
+                io.print("unknown tag: ");
+                io.print(instr.tag$cast(str));
             }
-            case HIR.Tag.NONE_STMT => io.error("none");
-            case HIR.Tag.BEGIN_STMT => io.error("@begin_stmt");
+            case HIR.Tag.NONE_STMT => io.print("none");
+            case HIR.Tag.BEGIN_STMT => io.print("@begin_stmt");
+            case HIR.Tag.ADD_LOCAL_VARIABLE
+            case HIR.Tag.REMOVE_LOCAL_VARIABLE => {
+                switch (instr.tag) {
+                    case HIR.Tag.ADD_LOCAL_VARIABLE => io.print("@add_local_variable ");
+                    case HIR.Tag.REMOVE_LOCAL_VARIABLE => io.print("@remove_local_variable ");
+                }
+                hir_info := instr$cast(HIR.VariableOp);
+                io.print(hir_info.name);
+            }
 
             case HIR.Tag.LOGICAL_NOT
             case HIR.Tag.BITWISE_NOT
@@ -532,9 +551,9 @@ export class HIR {
             case HIR.Tag.UNARY_MINUS => {
                 hir_info := instr$cast(HIR.UnaryOp);
                 hir->print_var(hir_info.output);
-                io.error(" = ");
-                io.error(get_str_representation(instr.tag));
-                io.error(" ");
+                io.print(" = ");
+                io.print(get_str_representation(instr.tag));
+                io.print(" ");
                 hir->print_var(hir_info.arg);
             }
 
@@ -545,11 +564,14 @@ export class HIR {
             case HIR.Tag.DIVIDE 
             case HIR.Tag.MOD
 
-/*
-            case HIR.Tag.BITWISE_AND =>
-            case HIR.Tag.BITWISE_OR =>
-            case HIR.Tag.BITWISE_XOR =>
+            case HIR.Tag.BITWISE_SHIFT_LEFT
+            case HIR.Tag.BITWISE_SHIFT_RIGHT
 
+            case HIR.Tag.BITWISE_AND
+            case HIR.Tag.BITWISE_OR
+            case HIR.Tag.BITWISE_XOR
+
+            /*
             case HIR.Tag.COMPARE =>
             case HIR.Tag.TEST =>
             */
@@ -566,11 +588,11 @@ export class HIR {
             case HIR.Tag.IGREATER_OR_EQUAL => {
                 hir_info := instr$cast(HIR.BinaryOp);
                 hir->print_var(hir_info.output);
-                io.error(" = ");
+                io.print(" = ");
                 hir->print_var(hir_info.lhs);
-                io.error(" ");
-                io.error(get_str_representation(instr.tag));
-                io.error(" ");
+                io.print(" ");
+                io.print(get_str_representation(instr.tag));
+                io.print(" ");
                 hir->print_var(hir_info.rhs);
             }
 
@@ -583,121 +605,128 @@ export class HIR {
             case HIR.Tag.ASSIGN_DIVIDE
             case HIR.Tag.ASSIGN_MOD
 
+            case HIR.Tag.ASSIGN_BITWISE_SHIFT_LEFT
+            case HIR.Tag.ASSIGN_BITWISE_SHIFT_RIGHT
+
             case HIR.Tag.ASSIGN_BITWISE_AND
             case HIR.Tag.ASSIGN_BITWISE_OR
             case HIR.Tag.ASSIGN_BITWISE_XOR  => {
                 hir_info := instr$cast(HIR.Assign);
                 hir->print_var(hir_info.dst);
-                io.error(" ");
-                io.error(get_str_representation(instr.tag));
-                io.error(" ");
+                io.print(" ");
+                io.print(get_str_representation(instr.tag));
+                io.print(" ");
                 hir->print_var(hir_info.src);
             }
 
             case HIR.Tag.CALL => {
                 hir_info := instr$cast(HIR.Call);
                 hir->print_var(hir_info.output);
-                io.error(" = ");
+                io.print(" = ");
                 hir->print_var(hir_info.callee);
-                io.error("(");
+                io.print("(");
                 for (arg := hir_info.args) {
                     hir->print_var(arg);
-                    io.error(", ");
+                    io.print(", ");
                 }
-                io.error(")");
+                io.print(")");
             }
 
             case HIR.Tag.NEW_CLASS => {
                 hir_info := instr$cast(HIR.New);
                 hir->print_var(hir_info.output);
-                io.error(" = ");
-                io.error(hir_info.type->get_full_name());
-                io.error("(");
+                io.print(" = ");
+                io.print(hir_info.type->get_full_name());
+                io.print("(");
                 for (arg := hir_info.args) {
                     hir->print_var(arg);
-                    io.error(", ");
+                    io.print(", ");
                 }
-                io.error(")");
+                io.print(")");
             }
             case HIR.Tag.NEW_ARRAY => {
                 hir_info := instr$cast(HIR.NewArray);
                 hir->print_var(hir_info.output);
-                io.error(" = ");
-                io.error(hir_info.type->get_full_name());
-                io.error("[");
+                io.print(" = ");
+                io.print(hir_info.type->get_full_name());
+                io.print("[");
                 hir->print_var(hir_info.size);
-                io.error("]");
+                io.print("]");
 
                 if (hir_info.initial_value != (-1)$cast(HIR.ConstId)) {
                     constant := hir->get_constant(hir_info.initial_value);
                     assert(constant.is_string);
 
-                    io.error("\"");
+                    io.print("\"");
                     for (symbol := hir.consts_literals[constant.offset:constant.offset + constant.literal_size]) {
-                        io.error("" .. symbol);
+                        io.print("" .. symbol);
                     }
-                    io.error("\"");
+                    io.print("\"");
                 }
             }
             case HIR.Tag.NEW_SLICE => {
                 hir_info := instr$cast(HIR.NewSlice);
                 hir->print_var(hir_info.output);
-                io.error(" = ");
+                io.print(" = ");
                 hir->print_var(hir_info.mirrored);
-                io.error("[");
+                io.print("[");
                 hir->print_var(hir_info.start);
-                io.error(":");
+                io.print(":");
                 hir->print_var(hir_info.end);
-                io.error("]");
+                io.print("]");
             }
 
             case HIR.Tag.GET_ARRAY_VALUE => {
                 hir_info := instr$cast(HIR.GetArrayValue);
                 hir->print_var(hir_info.output);
-                io.error(" = ");
+                io.print(" = ");
                 hir->print_var(hir_info.array);
-                io.error("[");
+                io.print("[");
                 hir->print_var(hir_info.index);
-                io.error("]");
+                io.print("]");
             }
             case HIR.Tag.SET_ARRAY_VALUE => {
                 hir_info := instr$cast(HIR.SetArrayValue);
                 hir->print_var(hir_info.output);
-                io.error(" = ");
+                io.print(" = ");
                 hir->print_var(hir_info.array);
-                io.error("[");
+                io.print("[");
                 hir->print_var(hir_info.index);
-                io.error("] = ");
+                io.print("] = ");
                 hir->print_var(hir_info.value);
             }
 
-/*
-            case HIR.Tag.APPEND_VALUE =>
-            */
+            case HIR.Tag.APPEND_VALUE
+            case HIR.Tag.APPEND_ARRAY => {
+                hir_info := instr$cast(HIR.Append);
+                hir->print_var(hir_info.array);
+                io.print(" ..= ");
+                hir->print_var(hir_info.appendee);
+            }
 
             case HIR.Tag.JUMP => {
                 hir_info := instr$cast(HIR.Jump);
-                io.error("jump BB");
-                io.error(hir_info.dst$cast(str));
+                io.print("jump BB");
+                io.print(hir_info.dst$cast(str));
             }
 
             case HIR.Tag.JUMP_IF_TRUE => {
                 hir_info := instr$cast(HIR.JumpIf);
-                io.error("jump if ");
+                io.print("jump if ");
                 hir->print_var(hir_info.expr);
-                io.error(" to BB");
-                io.error(hir_info.true_dst$cast(str));
-                io.error(" or BB");
-                io.error(hir_info.false_dst$cast(str));
+                io.print(" to BB");
+                io.print(hir_info.true_dst$cast(str));
+                io.print(" or BB");
+                io.print(hir_info.false_dst$cast(str));
             }
             case HIR.Tag.JUMP_IF_FALSE => {
                 hir_info := instr$cast(HIR.JumpIf);
-                io.error("jump if not ");
+                io.print("jump if not ");
                 hir->print_var(hir_info.expr);
-                io.error(" to BB");
-                io.error(hir_info.true_dst$cast(str));
-                io.error(" or BB");
-                io.error(hir_info.false_dst$cast(str));
+                io.print(" to BB");
+                io.print(hir_info.true_dst$cast(str));
+                io.print(" or BB");
+                io.print(hir_info.false_dst$cast(str));
             }
 
             /*
@@ -714,10 +743,10 @@ export class HIR {
 
             */
 
-            case HIR.Tag.RETURN => io.error("return");
+            case HIR.Tag.RETURN => io.print("return");
             case HIR.Tag.RETURN_VALUE => {
                 hir_info := instr$cast(HIR.ReturnValue);
-                io.error("return ");
+                io.print("return ");
                 hir->print_var(hir_info.value);
             }
         }
@@ -734,9 +763,9 @@ export class HIR {
         block: BlockId;
 
         while (block < hir.block_offsets.size) {
-            io.error("BB");
-            io.error(block$cast(str));
-            io.errorln(":");
+            io.print("BB");
+            io.print(block$cast(str));
+            io.println(":");
 
             end_offset: HIR.InstrOffset;
             if (block + 1 < hir.block_offsets.size) {
@@ -747,14 +776,14 @@ export class HIR {
 
             i := hir.block_offsets[block];
             while (i < end_offset) {
-                io.error(tab);
-                io.error(i$cast(str));
-                io.error(": ");
+                io.print(tab);
+                io.print(i$cast(str));
+                io.print(": ");
 
                 instr := hir.instrs[i];
 
                 hir->print_instr(instr);
-                io.errorln("");
+                io.println("");
 
                 i += 1;
             }
@@ -762,6 +791,6 @@ export class HIR {
             block += 1;
         }
 
-        io.errorln("");
+        io.println("");
     }
 }
