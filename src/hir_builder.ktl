@@ -725,7 +725,29 @@ class HIRBuilder {
         function_signature := function_type.signature;
 
         if (function_signature.parameters.size - 1 != arguments.size) {
-            self->error(src_info.source_offset, src_info.length, "Arguments count does not match function parameters count: " .. arguments.size$cast(str) .. " instead of " .. (function_signature.parameters.size - 1)$cast(str) .. ".");
+            arguments_types := "(";
+            i: u64 = 0;
+            while (i < arguments.size) {
+                arg_id := arguments[i];
+                arg := self.vars[arg_id];
+                arguments_types ..= arg->get_type_forced()->get_name();
+                arguments_types ..= ", ";
+
+                i += 1;
+            }
+            arguments_types ..= ')';
+            
+            parameter_types := "";
+            i = 1;
+            while (i < function_signature.parameters.size) {
+                parameter_type := function_signature.parameters[i];
+                parameter_types ..= parameter_type->get_name();
+                parameter_types ..= ", ";
+
+                i += 1;
+            }
+            parameter_types ..= ')';
+            self->error(src_info.source_offset, src_info.length, "Arguments does not match function parameters: " .. arguments_types .. " instead of " .. parameter_types .. ".");
             return self->push_empty_error_var(src_info);
         }
 
@@ -909,7 +931,6 @@ class HIRBuilder {
             }
         }
 
-        // i will be (-1)$cast(u64), so u64$max;
         assert(i < block.size);
 
         type := output->get_type_forced();
@@ -924,9 +945,15 @@ class HIRBuilder {
         instr.index = old_instr.index;
         instr.value = value_id;
 
+        // now make sure this instr is after lhs and rhs creation
+        while (block.size - 1 != i) {
+            block[i] = block[i + 1];
+            i += 1;
+        }
         block[i] = instr;
         decl.instr = instr;
         self->on_append(instr);
+
 
         return instr.output;
     }

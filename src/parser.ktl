@@ -226,7 +226,7 @@ class Parser {
         Precedence.Sequence   => Associativity.LTR,
         Precedence.Assigment  => Associativity.RTL,
         Precedence.Colon      => Associativity.LTR,
-        Precedence.Pair       => Associativity.LTR, // TODO perhaps RTL instead? think about function definition in haskell
+        Precedence.Pair       => Associativity.RTL,
         Precedence.LogicalOr  => Associativity.LTR,
         Precedence.LogicalAnd => Associativity.LTR,
         Precedence.Equality   => Associativity.LTR,
@@ -245,27 +245,24 @@ class Parser {
 
     class ParseRule {
         prefix: (Context) => HIR.VarId;
-        ltr_infix: (Context, HIR.VarId) => HIR.VarId;
-        rtl_infix: (Context, HIR.VarId, HIR.VarId) => HIR.VarId;
+        infix: (Context, HIR.VarId) => HIR.VarId;
         postfix: (Context, HIR.VarId) => HIR.VarId;
         precedence: Precedence;
 
         export fn construct(prefix: (Context) => HIR.VarId, 
-                            ltr_infix: (Context, HIR.VarId) => HIR.VarId, 
-                            rtl_infix: (Context, HIR.VarId, HIR.VarId) => HIR.VarId,
+                            infix: (Context, HIR.VarId) => HIR.VarId,
                             postfix: (Context, HIR.VarId) => HIR.VarId, 
                             precedence: Precedence) => ParseRule {
             self := ParseRule();
             self.prefix = prefix;
-            self.ltr_infix = ltr_infix;
-            self.rtl_infix = rtl_infix;
+            self.infix = infix;
             self.postfix = postfix;
             self.precedence = precedence;
             return self;
         }
     }
 
-    #shared parse_rule_default := ParseRule.construct(null, null, null, null, Precedence.None);
+    #shared parse_rule_default := ParseRule.construct(null, null, null, Precedence.None);
     
     fn get_parse_rule(token_type: Token.Type) => ParseRule {
         parse_rule := parse_rules[token_type];
@@ -487,6 +484,13 @@ class Parser {
     
     fn parse_grouping(context: Context) => HIR.VarId {
         src_info := HIR.SrcInfo.from_token(context.source_info.filename, context->current_token(1));
+        if (context->token_match(Token.Type.PARENTHESIS_RIGHT)) {
+            if (context.hir_builder == null) return (-1)$cast(HIR.VarId);
+            src_info = HIR.SrcInfo.merge(src_info, HIR.SrcInfo.from_token(context.source_info.filename, context->current_token(1)));
+            tuple := Types.instance->get_tuple_type(Type[0]);
+            return context.hir_builder->push_literal_type(tuple, src_info);
+        }
+
         expr_id := context->parse_precedence(Precedence.None + 1);
         context->token_consume(Token.Type.PARENTHESIS_RIGHT, "Expected ')' after expression.");
         if (context.hir_builder == null) return (-1)$cast(HIR.VarId);
@@ -495,9 +499,9 @@ class Parser {
         expr := context->get_var(expr_id);
         expr_as_type := context->get_var_as_type(expr_id);
         if (expr_as_type != null) {
-            tuple := Types.instance->get_tuple_type(Type[1]{ 
-                expr_as_type,
-            });
+            //tuple := Types.instance->get_tuple_type(Type[1]{ 
+            //    expr_as_type,
+            //});
             return context.hir_builder->push_literal_type(expr_as_type, src_info);
         } else if (expr.kind == HIR.Var.Kind.Sequence) {
             values := expr$cast(HIR.VarSequence).values;
@@ -776,7 +780,7 @@ class Parser {
     }
 
     fn parse_double_arrow_operator(context: Context, lhs_id: HIR.VarId) => HIR.VarId {
-        rhs_id := context->parse_precedence(Precedence.Pair + 1);
+        rhs_id := context->parse_precedence(Precedence.Pair);
         if (context.hir_builder == null) return (-1)$cast(HIR.VarId);
         src_info := HIR.SrcInfo.merge(context->get_var(lhs_id).src_info, context->get_var(rhs_id).src_info);
 
@@ -793,7 +797,7 @@ class Parser {
             return context.hir_builder->push_literal_type(Types.instance->get_function_type(signature), src_info);
         }
         
-        context->error(src_info.source_offset, src_info.length, "WTF.");
+        context->error(src_info.source_offset, src_info.length, "WTF. " .. context->get_var(rhs_id).kind->to_str() .. " => ".. context->get_var(rhs_id).kind->to_str());
         return context.hir_builder->push_empty_error_var(src_info);
     }
     
@@ -1065,17 +1069,11 @@ class Parser {
         return error_var();
     }
 
-    fn parse_binary_rtl(context: Context, lhs_id: HIR.VarId, rhs_id: HIR.VarId) => HIR.VarId {
-        if (context.hir_builder == null) return (-1)$cast(HIR.VarId);
+    fn parse_binary_rtl(context: Context, lhs_id: HIR.VarId) => HIR.VarId {
         token_type := context->current_token(1).type;
-        if (lhs_id >= context.hir_builder.vars.size) {
-            io.errorln(context.source_info.filename .. " at " .. (context.source_info->find_line(context->current_token(0).offset) + 1)$cast(str));
-            assert(false);
-        }
-        if (rhs_id >= context.hir_builder.vars.size) {
-            io.errorln(context.source_info.filename .. " at " .. (context.source_info->find_line(context->current_token(0).offset) + 1)$cast(str));
-            assert(false);
-        }
+        parse_rule := token_type->get_parse_rule();
+        rhs_id := context->parse_precedence(parse_rule.precedence);
+        if (context.hir_builder == null) return (-1)$cast(HIR.VarId);
         src_info := HIR.SrcInfo.merge(context->get_var(lhs_id).src_info, context->get_var(rhs_id).src_info);
 
         switch (token_type) {
@@ -1099,8 +1097,10 @@ class Parser {
 
         return error_var();
     }
-    
-    fn parse_lhs_operand(context: Context, precedence: Precedence) => HIR.VarId {
+
+    fn parse_precedence(context: Context, precedence: Precedence) => HIR.VarId {
+        context->token_advance();
+
         current_token := context->current_token(1);
         prefix_rule := current_token.type->get_parse_rule().prefix;
         if (prefix_rule == null) {
@@ -1108,112 +1108,40 @@ class Parser {
             return context.hir_builder->push_empty_error_var(HIR.SrcInfo.from_token(context.source_info.filename, current_token));
         }
 
-        lhs := context->prefix_rule();
+        lhs_id := context->prefix_rule();
 
         current_token = context->current_token(0);
         current_precedence := current_token.type->get_parse_rule().precedence;
-        while (associativity[current_precedence] == Associativity.LTR && precedence <= current_precedence) {
+        while (precedence <= current_precedence) {
             // works, but need to think through, clean it and remove all extra
-            parse_rule := context->current_token(0).type->get_parse_rule();
+            parse_rule := current_token.type->get_parse_rule();
             postfix := parse_rule.postfix;
-            ltr_infix := parse_rule.ltr_infix;
+            infix := parse_rule.infix;
 
-            if (postfix == null && ltr_infix == null) {
+            if (postfix == null && infix == null) {
                 if (context->check_next_line(0)) {
                     // Line break, replaces terminator ';'
                     break;
                 }
 
                 src_info := HIR.SrcInfo.from_token(context.source_info.filename, context->current_token(1));
-                context->error(src_info.source_offset, src_info.length, "Expected operator (ltr).");
+                context->error(src_info.source_offset, src_info.length, "Expected operator.");
                 return context.hir_builder->push_empty_error_var(src_info);
             }
 
             context->token_advance();
 
             if (postfix != null && (context->current_token(0).type->get_parse_rule().prefix == null || context->check_next_line(0))) {
-                lhs = context->postfix(lhs);
+                lhs_id = context->postfix(lhs_id);
             } else {
-                assert(ltr_infix != null);
-                lhs = context->ltr_infix(lhs);
+                lhs_id = context->infix(lhs_id);
             }
 
             current_token = context->current_token(0);
             current_precedence = current_token.type->get_parse_rule().precedence;
         }
-    
-        return lhs;
-    }
 
-    fn parse_precedence(context: Context, precedence: Precedence) => HIR.VarId {
-        context->token_advance();
-
-        // looking for the rtl operator
-        start_pos := context.iterator->mark();
-        brackets_stack := BracketInfo[0];
-
-        token := context->current_token(1);
-        context->dummy_parse_bracket(brackets_stack, token);
-        parse_rule := token.type->get_parse_rule();
-        token_precedence := parse_rule.precedence;
-        while (precedence < token_precedence && associativity[token_precedence] != Associativity.RTL) {
-            context->token_advance();
-
-            token = context->current_token(1);
-            current_token_type := token.type;
-            if (current_token_type == Token.Type.EOF) {
-                break;
-            }
-
-            if (context->dummy_parse_bracket(brackets_stack, token)) {
-                break;
-            }
-
-            parse_rule = current_token_type->get_parse_rule();
-            if (current_token_type != Token.Type.PARENTHESIS_RIGHT 
-                && current_token_type != Token.Type.SQUARE_RIGHT 
-                && current_token_type != Token.Type.CURLY_RIGHT 
-                && brackets_stack.size == 0) {
-                token_precedence = parse_rule.precedence;
-            }
-        }
-
-        // we coudln't find rtl operator, restoring token iterator and do simple ltr
-        if (precedence > token_precedence || associativity[token_precedence] != Associativity.RTL) {
-            context.iterator->rewind(start_pos);
-            
-            lhs_id := context->parse_lhs_operand(precedence);
-            return lhs_id;
-        }
-
-        // parse after the operator, rhs operand
-        rhs := context->parse_precedence(token_precedence);
-
-        // saving end of the rhs operand for restoring later
-        end_pos := context.iterator->mark();
-        context.iterator->rewind(start_pos);
-
-        lhs := context->parse_lhs_operand(precedence);
-            
-        context->token_advance();
-
-        // Line break, replaces terminator ';'
-        if (!context->check_next_line(1)) {
-            // back to the rtl operator
-            parse_rule = context->current_token(1).type->get_parse_rule();
-            rtl_infix := parse_rule.rtl_infix;
-            if (rtl_infix == null) {
-                src_info := HIR.SrcInfo.from_token(context.source_info.filename, context->current_token(1));
-                context->error(src_info.source_offset, src_info.length, "Expected operator (rtl).");
-                return context.hir_builder->push_empty_error_var(src_info);
-            }
-
-            lhs = context->rtl_infix(lhs, rhs);
-        }
-
-        // restore token iterator
-        context.iterator->rewind(end_pos);
-        return lhs;
+        return lhs_id;
     }
 
     fn parse_expression(context: Context) => HIR.VarId {
@@ -1240,72 +1168,72 @@ class Parser {
     }
 
     #shared parse_rules := ParseRule[Token.Type$count]{
-        Token.Type.ID                         => ParseRule.construct(parse_identificator, null,                        null,             null,                        Precedence.Primary),
-        Token.Type.LITERAL_INTEGER            => ParseRule.construct(parse_number,        null,                        null,             null,                        Precedence.Primary), 
-        Token.Type.LITERAL_STRING             => ParseRule.construct(parse_string,        null,                        null,             null,                        Precedence.Primary), 
-        Token.Type.LITERAL_CHAR               => ParseRule.construct(parse_char,          null,                        null,             null,                        Precedence.Primary), 
-        Token.Type.PARENTHESIS_LEFT           => ParseRule.construct(parse_grouping,      parse_call,                  null,             null,                        Precedence.Call),
-        Token.Type.SQUARE_LEFT                => ParseRule.construct(null,                parse_indexing,              null,             null,                        Precedence.Call),
-        Token.Type.DOT                        => ParseRule.construct(null,                parse_dot_operator,          null,             null,                        Precedence.Call),
-        Token.Type.COMMA                      => ParseRule.construct(null,                parse_sequence,              null,             null,                        Precedence.Sequence),
-        Token.Type.DOLLAR                     => ParseRule.construct(null,                parse_dollar_operator,       null,             null,                        Precedence.Call),
-        Token.Type.COLON                      => ParseRule.construct(null,                parse_var_decl_expr,         null,             parse_var_decl_expr_postfix, Precedence.Colon),
-        Token.Type.LOGICAL_NOT                => ParseRule.construct(parse_unary_rtl,     null,                        null,             null,                        Precedence.None),
-        Token.Type.LOGICAL_AND                => ParseRule.construct(null,                parse_short_circuit,         null,             null,                        Precedence.LogicalAnd),
-        Token.Type.LOGICAL_OR                 => ParseRule.construct(null,                parse_short_circuit,         null,             null,                        Precedence.LogicalOr),
-        Token.Type.ARROW_RIGHT                => ParseRule.construct(null,                parse_arrow_operator,        null,             null,                        Precedence.Call),
-        Token.Type.DOUBLE_ARROW_RIGHT         => ParseRule.construct(null,                parse_double_arrow_operator, null,             null,                        Precedence.Pair),
-        Token.Type.LESS                       => ParseRule.construct(null,                parse_binary_ltr,            null,             null,                        Precedence.Comparison),
-        Token.Type.LESS_OR_EQUAL              => ParseRule.construct(null,                parse_binary_ltr,            null,             null,                        Precedence.Comparison),
-        Token.Type.GREATER                    => ParseRule.construct(null,                parse_binary_ltr,            null,             null,                        Precedence.Comparison),
-        Token.Type.GREATER_OR_EQUAL           => ParseRule.construct(null,                parse_binary_ltr,            null,             null,                        Precedence.Comparison),
-        Token.Type.EQUAL                      => ParseRule.construct(null,                parse_binary_ltr,            null,             null,                        Precedence.Equality),
-        Token.Type.NOT_EQUAL                  => ParseRule.construct(null,                parse_binary_ltr,            null,             null,                        Precedence.Equality),
-        Token.Type.BITWISE_NOT                => ParseRule.construct(parse_unary_rtl,     null,                        null,             null,                        Precedence.None),
-        Token.Type.BITWISE_AND                => ParseRule.construct(null,                parse_binary_ltr,            null,             null,                        Precedence.BitwiseAnd),
-        Token.Type.BITWISE_OR                 => ParseRule.construct(null,                parse_binary_ltr,            null,             null,                        Precedence.BitwiseOr),
-        Token.Type.BITWISE_XOR                => ParseRule.construct(null,                parse_binary_ltr,            null,             null,                        Precedence.BitwiseXor),
-        Token.Type.BITWISE_SHIFT_LEFT         => ParseRule.construct(null,                parse_binary_ltr,            null,             null,                        Precedence.Shift),
-        Token.Type.BITWISE_SHIFT_RIGHT        => ParseRule.construct(null,                parse_binary_ltr,            null,             null,                        Precedence.Shift),
-        Token.Type.INCREMENT                  => ParseRule.construct(null,                null,                        null,             null,                        Precedence.None),
-        Token.Type.DECREMENT                  => ParseRule.construct(null,                null,                        null,             null,                        Precedence.None),
-        Token.Type.PLUS                       => ParseRule.construct(parse_unary_rtl,     parse_binary_ltr,            null,             null,                        Precedence.Term),
-        Token.Type.MINUS                      => ParseRule.construct(parse_unary_rtl,     parse_binary_ltr,            null,             null,                        Precedence.Term),
-        Token.Type.MULTIPLY                   => ParseRule.construct(null,                parse_binary_ltr,            null,             null,                        Precedence.Factor),
-        Token.Type.DIVIDE                     => ParseRule.construct(null,                parse_binary_ltr,            null,             null,                        Precedence.Factor),
-        Token.Type.REMAINDER                  => ParseRule.construct(null,                parse_binary_ltr,            null,             null,                        Precedence.Factor),
-        Token.Type.CONCAT                     => ParseRule.construct(null,                parse_binary_ltr,            null,             null,                        Precedence.Concat),
-        Token.Type.ASSIGN                     => ParseRule.construct(null,                null,                        parse_binary_rtl, null,                        Precedence.Assigment),
-        Token.Type.ASSIGN_PLUS                => ParseRule.construct(null,                null,                        parse_binary_rtl, null,                        Precedence.Assigment),
-        Token.Type.ASSIGN_MINUS               => ParseRule.construct(null,                null,                        parse_binary_rtl, null,                        Precedence.Assigment),
-        Token.Type.ASSIGN_MULTIPLY            => ParseRule.construct(null,                null,                        parse_binary_rtl, null,                        Precedence.Assigment),
-        Token.Type.ASSIGN_DIVIDE              => ParseRule.construct(null,                null,                        parse_binary_rtl, null,                        Precedence.Assigment),
-        Token.Type.ASSIGN_REMAINDER           => ParseRule.construct(null,                null,                        parse_binary_rtl, null,                        Precedence.Assigment),
-        Token.Type.ASSIGN_CONCAT              => ParseRule.construct(null,                null,                        parse_binary_rtl, null,                        Precedence.Assigment),
-        Token.Type.ASSIGN_BITWISE_AND         => ParseRule.construct(null,                null,                        parse_binary_rtl, null,                        Precedence.Assigment),
-        Token.Type.ASSIGN_BITWISE_OR          => ParseRule.construct(null,                null,                        parse_binary_rtl, null,                        Precedence.Assigment),
-        Token.Type.ASSIGN_BITWISE_XOR         => ParseRule.construct(null,                null,                        parse_binary_rtl, null,                        Precedence.Assigment),
-        Token.Type.ASSIGN_BITWISE_SHIFT_LEFT  => ParseRule.construct(null,                null,                        parse_binary_rtl, null,                        Precedence.Assigment),
-        Token.Type.ASSIGN_BITWISE_SHIFT_RIGHT => ParseRule.construct(null,                null,                        parse_binary_rtl, null,                        Precedence.Assigment),
-        Token.Type.I8                         => ParseRule.construct(parse_identificator, null,                        null,             null,                        Precedence.Primary),
-        Token.Type.I16                        => ParseRule.construct(parse_identificator, null,                        null,             null,                        Precedence.Primary),
-        Token.Type.I32                        => ParseRule.construct(parse_identificator, null,                        null,             null,                        Precedence.Primary),
-        Token.Type.I64                        => ParseRule.construct(parse_identificator, null,                        null,             null,                        Precedence.Primary),
-        Token.Type.U8                         => ParseRule.construct(parse_identificator, null,                        null,             null,                        Precedence.Primary),
-        Token.Type.U16                        => ParseRule.construct(parse_identificator, null,                        null,             null,                        Precedence.Primary),
-        Token.Type.U32                        => ParseRule.construct(parse_identificator, null,                        null,             null,                        Precedence.Primary),
-        Token.Type.U64                        => ParseRule.construct(parse_identificator, null,                        null,             null,                        Precedence.Primary),
-        Token.Type.F32                        => ParseRule.construct(parse_identificator, null,                        null,             null,                        Precedence.Primary),
-        Token.Type.F64                        => ParseRule.construct(parse_identificator, null,                        null,             null,                        Precedence.Primary),
-        Token.Type.BOOL                       => ParseRule.construct(parse_identificator, null,                        null,             null,                        Precedence.Primary),
-        Token.Type.CHAR                       => ParseRule.construct(parse_identificator, null,                        null,             null,                        Precedence.Primary),
-        Token.Type.CSTR                       => ParseRule.construct(parse_identificator, null,                        null,             null,                        Precedence.Primary),
-        Token.Type.FALSE                      => ParseRule.construct(parse_identificator, null,                        null,             null,                        Precedence.Primary),
-        Token.Type.NULL                       => ParseRule.construct(parse_identificator, null,                        null,             null,                        Precedence.Primary),
-        Token.Type.RAW                        => ParseRule.construct(parse_identificator, null,                        null,             null,                        Precedence.Primary),
-        Token.Type.STR                        => ParseRule.construct(parse_identificator, null,                        null,             null,                        Precedence.Primary),
-        Token.Type.TRUE                       => ParseRule.construct(parse_identificator, null,                        null,             null,                        Precedence.Primary),
-        Token.Type.VOID                       => ParseRule.construct(parse_identificator, null,                        null,             null,                        Precedence.Primary),
+        Token.Type.ID                         => ParseRule.construct(parse_identificator, null,                        null,                        Precedence.Primary),
+        Token.Type.LITERAL_INTEGER            => ParseRule.construct(parse_number,        null,                        null,                        Precedence.Primary), 
+        Token.Type.LITERAL_STRING             => ParseRule.construct(parse_string,        null,                        null,                        Precedence.Primary), 
+        Token.Type.LITERAL_CHAR               => ParseRule.construct(parse_char,          null,                        null,                        Precedence.Primary), 
+        Token.Type.PARENTHESIS_LEFT           => ParseRule.construct(parse_grouping,      parse_call,                  null,                        Precedence.Call),
+        Token.Type.SQUARE_LEFT                => ParseRule.construct(null,                parse_indexing,              null,                        Precedence.Call),
+        Token.Type.DOT                        => ParseRule.construct(null,                parse_dot_operator,          null,                        Precedence.Call),
+        Token.Type.COMMA                      => ParseRule.construct(null,                parse_sequence,              null,                        Precedence.Sequence),
+        Token.Type.DOLLAR                     => ParseRule.construct(null,                parse_dollar_operator,       null,                        Precedence.Call),
+        Token.Type.COLON                      => ParseRule.construct(null,                parse_var_decl_expr,         parse_var_decl_expr_postfix, Precedence.Colon),
+        Token.Type.LOGICAL_NOT                => ParseRule.construct(parse_unary_rtl,     null,                        null,                        Precedence.None),
+        Token.Type.LOGICAL_AND                => ParseRule.construct(null,                parse_short_circuit,         null,                        Precedence.LogicalAnd),
+        Token.Type.LOGICAL_OR                 => ParseRule.construct(null,                parse_short_circuit,         null,                        Precedence.LogicalOr),
+        Token.Type.ARROW_RIGHT                => ParseRule.construct(null,                parse_arrow_operator,        null,                        Precedence.Call),
+        Token.Type.DOUBLE_ARROW_RIGHT         => ParseRule.construct(null,                parse_double_arrow_operator, null,                        Precedence.Pair),
+        Token.Type.LESS                       => ParseRule.construct(null,                parse_binary_ltr,            null,                        Precedence.Comparison),
+        Token.Type.LESS_OR_EQUAL              => ParseRule.construct(null,                parse_binary_ltr,            null,                        Precedence.Comparison),
+        Token.Type.GREATER                    => ParseRule.construct(null,                parse_binary_ltr,            null,                        Precedence.Comparison),
+        Token.Type.GREATER_OR_EQUAL           => ParseRule.construct(null,                parse_binary_ltr,            null,                        Precedence.Comparison),
+        Token.Type.EQUAL                      => ParseRule.construct(null,                parse_binary_ltr,            null,                        Precedence.Equality),
+        Token.Type.NOT_EQUAL                  => ParseRule.construct(null,                parse_binary_ltr,            null,                        Precedence.Equality),
+        Token.Type.BITWISE_NOT                => ParseRule.construct(parse_unary_rtl,     null,                        null,                        Precedence.None),
+        Token.Type.BITWISE_AND                => ParseRule.construct(null,                parse_binary_ltr,            null,                        Precedence.BitwiseAnd),
+        Token.Type.BITWISE_OR                 => ParseRule.construct(null,                parse_binary_ltr,            null,                        Precedence.BitwiseOr),
+        Token.Type.BITWISE_XOR                => ParseRule.construct(null,                parse_binary_ltr,            null,                        Precedence.BitwiseXor),
+        Token.Type.BITWISE_SHIFT_LEFT         => ParseRule.construct(null,                parse_binary_ltr,            null,                        Precedence.Shift),
+        Token.Type.BITWISE_SHIFT_RIGHT        => ParseRule.construct(null,                parse_binary_ltr,            null,                        Precedence.Shift),
+        Token.Type.INCREMENT                  => ParseRule.construct(null,                null,                        null,                        Precedence.None),
+        Token.Type.DECREMENT                  => ParseRule.construct(null,                null,                        null,                        Precedence.None),
+        Token.Type.PLUS                       => ParseRule.construct(parse_unary_rtl,     parse_binary_ltr,            null,                        Precedence.Term),
+        Token.Type.MINUS                      => ParseRule.construct(parse_unary_rtl,     parse_binary_ltr,            null,                        Precedence.Term),
+        Token.Type.MULTIPLY                   => ParseRule.construct(null,                parse_binary_ltr,            null,                        Precedence.Factor),
+        Token.Type.DIVIDE                     => ParseRule.construct(null,                parse_binary_ltr,            null,                        Precedence.Factor),
+        Token.Type.REMAINDER                  => ParseRule.construct(null,                parse_binary_ltr,            null,                        Precedence.Factor),
+        Token.Type.CONCAT                     => ParseRule.construct(null,                parse_binary_ltr,            null,                        Precedence.Concat),
+        Token.Type.ASSIGN                     => ParseRule.construct(null,                parse_binary_rtl,            null,                        Precedence.Assigment),
+        Token.Type.ASSIGN_PLUS                => ParseRule.construct(null,                parse_binary_rtl,            null,                        Precedence.Assigment),
+        Token.Type.ASSIGN_MINUS               => ParseRule.construct(null,                parse_binary_rtl,            null,                        Precedence.Assigment),
+        Token.Type.ASSIGN_MULTIPLY            => ParseRule.construct(null,                parse_binary_rtl,            null,                        Precedence.Assigment),
+        Token.Type.ASSIGN_DIVIDE              => ParseRule.construct(null,                parse_binary_rtl,            null,                        Precedence.Assigment),
+        Token.Type.ASSIGN_REMAINDER           => ParseRule.construct(null,                parse_binary_rtl,            null,                        Precedence.Assigment),
+        Token.Type.ASSIGN_CONCAT              => ParseRule.construct(null,                parse_binary_rtl,            null,                        Precedence.Assigment),
+        Token.Type.ASSIGN_BITWISE_AND         => ParseRule.construct(null,                parse_binary_rtl,            null,                        Precedence.Assigment),
+        Token.Type.ASSIGN_BITWISE_OR          => ParseRule.construct(null,                parse_binary_rtl,            null,                        Precedence.Assigment),
+        Token.Type.ASSIGN_BITWISE_XOR         => ParseRule.construct(null,                parse_binary_rtl,            null,                        Precedence.Assigment),
+        Token.Type.ASSIGN_BITWISE_SHIFT_LEFT  => ParseRule.construct(null,                parse_binary_rtl,            null,                        Precedence.Assigment),
+        Token.Type.ASSIGN_BITWISE_SHIFT_RIGHT => ParseRule.construct(null,                parse_binary_rtl,            null,                        Precedence.Assigment),
+        Token.Type.I8                         => ParseRule.construct(parse_identificator, null,                        null,                        Precedence.Primary),
+        Token.Type.I16                        => ParseRule.construct(parse_identificator, null,                        null,                        Precedence.Primary),
+        Token.Type.I32                        => ParseRule.construct(parse_identificator, null,                        null,                        Precedence.Primary),
+        Token.Type.I64                        => ParseRule.construct(parse_identificator, null,                        null,                        Precedence.Primary),
+        Token.Type.U8                         => ParseRule.construct(parse_identificator, null,                        null,                        Precedence.Primary),
+        Token.Type.U16                        => ParseRule.construct(parse_identificator, null,                        null,                        Precedence.Primary),
+        Token.Type.U32                        => ParseRule.construct(parse_identificator, null,                        null,                        Precedence.Primary),
+        Token.Type.U64                        => ParseRule.construct(parse_identificator, null,                        null,                        Precedence.Primary),
+        Token.Type.F32                        => ParseRule.construct(parse_identificator, null,                        null,                        Precedence.Primary),
+        Token.Type.F64                        => ParseRule.construct(parse_identificator, null,                        null,                        Precedence.Primary),
+        Token.Type.BOOL                       => ParseRule.construct(parse_identificator, null,                        null,                        Precedence.Primary),
+        Token.Type.CHAR                       => ParseRule.construct(parse_identificator, null,                        null,                        Precedence.Primary),
+        Token.Type.CSTR                       => ParseRule.construct(parse_identificator, null,                        null,                        Precedence.Primary),
+        Token.Type.FALSE                      => ParseRule.construct(parse_identificator, null,                        null,                        Precedence.Primary),
+        Token.Type.NULL                       => ParseRule.construct(parse_identificator, null,                        null,                        Precedence.Primary),
+        Token.Type.RAW                        => ParseRule.construct(parse_identificator, null,                        null,                        Precedence.Primary),
+        Token.Type.STR                        => ParseRule.construct(parse_identificator, null,                        null,                        Precedence.Primary),
+        Token.Type.TRUE                       => ParseRule.construct(parse_identificator, null,                        null,                        Precedence.Primary),
+        Token.Type.VOID                       => ParseRule.construct(parse_identificator, null,                        null,                        Precedence.Primary),
     };
 
     fn parse_import(context: Context) => StatementInfo {
