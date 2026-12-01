@@ -59,6 +59,74 @@ export class File {
 
         return content;
     }
+
+    export fn write_u8(file: File, value: u8) {
+        buffer := malloc(u8$size);
+
+        import "__ketl_rt" take U8Wrapper
+        buffer$cast(U8Wrapper).value = value;
+        fwrite(buffer, 1, u8$size, file.cfile);
+
+        free(buffer);
+    }
+
+    export fn write_u16(file: File, value: u16) {
+        buffer := malloc(u16$size);
+
+        import "__ketl_rt" take U16Wrapper
+        buffer$cast(U16Wrapper).value = value;
+        fwrite(buffer, 1, u16$size, file.cfile);
+
+        free(buffer);
+    }
+
+    export fn write_u32(file: File, value: u32) {
+        buffer := malloc(u32$size);
+
+        import "__ketl_rt" take U32Wrapper
+        buffer$cast(U32Wrapper).value = value;
+        fwrite(buffer, 1, u32$size, file.cfile);
+        
+        free(buffer);
+    }
+
+    export fn write_u64(file: File, value: u64) {
+        buffer := malloc(u64$size);
+
+        import "__ketl_rt" take U64Wrapper
+        buffer$cast(U64Wrapper).value = value;
+        fwrite(buffer, 1, u64$size, file.cfile);
+        
+        free(buffer);
+    }
+
+    export fn write_str(file: File, value: str) {
+        fwrite(value$cast(cstr), 1, value.size, file.cfile);
+    }
+
+    export fn write_cstr(file: File, value: str) {
+        file->write_str(value);
+        file->write_u8('\0'$cast(u8));
+    }
+
+    export fn write_u8array(file: File, values: u8[]) {
+        if (values == null || values.size == 0) {
+            return;
+        }
+        
+        import "__ketl_rt" take ArrayHeader
+        header := values$cast(raw)$cast(ArrayHeader);
+        if (header.is_slice) {
+            sliced := header.data$cast(ArrayHeader);
+            fwrite(sliced.data + header.capacity, 1, header.size, file.cfile);
+        } else {
+            fwrite(header.data, 1, header.size, file.cfile);
+        }
+    }
+
+    export fn tell(file: File) => u64 {
+        return ftell(file.cfile)$cast(u64);
+    }
 } 
 
 class IntPointer {
@@ -84,6 +152,7 @@ cimport fseek(file: CFile, offset: i64, origin: i32)
 cimport ftell(file: CFile) => i64
 cimport fputs(message: cstr, file: CFile) => i64
 cimport fread(buffer: raw, size: u64, count: u64, file: CFile)
+cimport fwrite(buffer: raw, size: u64, count: u64, file: CFile)
 cimport ferror(file: CFile) => i32
 cimport fflush(file: CFile) => i64
 cimport fclose(file: CFile)

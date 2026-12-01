@@ -1,0 +1,449 @@
+//🫖ketl
+
+import "platform" take Target
+
+class ExportInfo {
+    name: str;
+    opcodes: u8[];
+}
+
+class ExportHeader {
+    filename: str;
+    infos: ExportInfo[];
+}
+
+class ImportInfo {
+    name: str;
+    index: u64;
+}
+
+class ImportHeader {
+    filename: str;
+    imports: ImportInfo[];
+}
+
+#if #target == Target.X86_64_WINDOWS_CLANG {
+    class ImportTableRVAInfo {
+        address_table: u64;
+        lookup_table: u64;
+        name_table: u64;
+        name: u64;
+    }
+}
+
+
+fn flush_library(exxport: ExportHeader, imports: ImportHeader[]) {
+    #if #target == Target.X86_64_WINDOWS_CLANG {
+        import "common" take align_forward
+
+        export_name_indirection := u64[exxport.infos.size];
+
+        {
+            i: u64;
+            while (i < export_name_indirection.size) {
+                export_name_indirection[i] = i;
+                i += 1;
+            }
+
+            i = export_name_indirection.size;
+            while (i > 0) {
+                i -= 1;
+                j: u64;
+                while (j < i) {
+                    import "strings" take compare
+                    if (compare(exxport.infos[export_name_indirection[j]].name, exxport.infos[export_name_indirection[j + 1]].name) > 0) {
+                        tmp := export_name_indirection[j];
+                        export_name_indirection[j] = export_name_indirection[j + 1];
+                        export_name_indirection[j + 1] = tmp; 
+                    }
+                    j += 1;
+                }
+            }
+        }
+
+        ////////////////////
+
+        code_size: u64;
+        {
+            i: u64;
+            while (i < exxport.infos.size) {
+                code_size = align_forward(code_size, 16);
+                code_size += exxport.infos[i].opcodes.size;
+            }
+        }
+
+        ////////////////
+
+        import_table_rvas := ImportTableRVAInfo[imports.size];
+        import_address_table_rva: u64;
+        import_address_table_size: u64;
+
+        export_table_rva: u64;
+        export_table_size: u64;
+
+        export_address_table_rva: u64;
+        export_name_pointer_table_rva: u64;
+        export_ordinal_table_rva: u64;
+        export_name_table_rva: u64;
+
+        import_table_rva: u64;
+        import_table_size: u64;
+
+        rdata_size: u64;
+
+        ////////////////////
+
+        import_address_table_rva = rdata_size;
+
+        {
+            i: u64;
+            while (i < imports.size) {
+                import_table_rvas[i].address_table = rdata_size;
+                
+                rdata_size += 8 * (imports[i].imports.size + 1);
+                i += 1;
+            }
+        }
+
+        import_address_table_size = rdata_size - import_address_table_rva;
+
+        ///////////////////////
+
+        rdata_size = align_forward(rdata_size, 4);
+        export_table_rva = rdata_size;
+
+        rdata_size += 40; // Export Directory Table
+
+        export_address_table_rva = rdata_size;
+        rdata_size += 4 * exxport.infos.size;
+
+        export_name_pointer_table_rva = rdata_size;
+        rdata_size += 4 * exxport.infos.size;
+
+        export_ordinal_table_rva  = rdata_size;
+        rdata_size += 2 * exxport.infos.size;
+
+        export_name_table_rva = rdata_size;
+        rdata_size += exxport.filename.size + 1;
+        {
+            i: u64;
+            while (i < exxport.infos.size) {
+                rdata_size += exxport.infos[i].name.size + 1;
+                i += 1;
+            }
+        }
+
+        export_table_size = rdata_size - export_table_rva;
+
+        /////////////////////////////
+
+        if (imports.size > 0) {
+            rdata_size = align_forward(rdata_size, 4);
+            import_table_rva = rdata_size;
+
+            rdata_size += 20 * (imports.size + 1);
+
+            rdata_size = align_forward(rdata_size, 8);
+
+            {
+                i: u64;
+                while (i < imports.size) {
+                    import_table_rvas[i].lookup_table = rdata_size;
+                    
+                    rdata_size += 8 * (imports.size + 1);
+                    i += 1;
+                }
+            }
+
+            {
+                i: u64;
+                while (i < imports.size) {
+                    rdata_size = align_forward(rdata_size, 2);
+                    import_table_rvas[i].name_table = rdata_size;
+
+                    j: u64;
+                    while (j < imports[i].imports.size) {
+                        rdata_size = align_forward(rdata_size, 2);
+                        rdata_size += 2 + imports[i].imports[j].name.size + 1;
+                    }
+
+                    rdata_size = align_forward(rdata_size, 2);
+                    i += 1;
+                }
+            }
+
+            {
+                i: u64;
+                while (i < imports.size) {
+                    import_table_rvas[i].name = rdata_size;
+                    rdata_size += imports[i].filename.size + 2;
+
+                    i += 1;
+                }
+            }
+
+            import_table_size = rdata_size - import_table_rva;
+
+        }
+
+        /////////////////////////
+
+        PE_OFFSET := 68$cast(u64); // (sizeof(dos_header_stub) + 4)
+        OPT_OFFSET := PE_OFFSET + 20;
+        OPT_NUMBER_OF_RVA := 14$cast(u64);
+        OPT_SIZE := 112 + OPT_NUMBER_OF_RVA * 8;
+
+        SECTION_TEXT_OFFSET := OPT_OFFSET + OPT_SIZE;
+        SECTION_RDATA_OFFSET := SECTION_TEXT_OFFSET + 40;
+        SECTION_END_OFFSET := SECTION_RDATA_OFFSET + 40;
+
+        SECTION_ALIGNMENT := 4096$cast(u64); // 0x1000
+
+        code_section_offset := SECTION_ALIGNMENT;
+        rdata_section_offset := align_forward(code_section_offset + code_size, SECTION_ALIGNMENT);
+        end_section_offset := align_forward(rdata_section_offset + rdata_size, SECTION_ALIGNMENT);
+
+        FILE_ALIGNMENT := 512$cast(u64); // 0x200
+
+        code_file_offset := align_forward(SECTION_END_OFFSET, FILE_ALIGNMENT);
+        rdata_file_offset := align_forward(code_file_offset + code_size, FILE_ALIGNMENT);
+        end_file_offset := align_forward(rdata_file_offset + rdata_size, FILE_ALIGNMENT);
+
+        //////////////////////////
+
+        import "io"
+        shared_lib_file := io.File.open(exxport.filename, "wb");
+
+        // 1. DOS HEADER, 64 bytes
+        shared_lib_file->write_cstr("MZ"); // DOS header signature is "MZ"
+        shared_lib_file->write_u8array(u8[shared_lib_file->tell() - 60]);
+        shared_lib_file->write_u32(64); // DOS e_lfanew field gives the file offset to the PE header
+
+        // 2. PE HEADER, at offset DOS.e_lfanew, 24 bytes
+        shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (PE_OFFSET - 4)]);
+        shared_lib_file->write_cstr("PE" .. char[2]); // PE header signature is 'PE\0\0'
+        shared_lib_file->write_u16(34404); // 0x8664 PE.Machine = IMAGE_FILE_MACHINE_AMD64
+        shared_lib_file->write_u16(2); // PE.NumberOfSections
+        //shared_lib_file->write_u32(0x6910F4B6); // Time data
+        shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (PE_OFFSET + 16)]);
+        shared_lib_file->write_u16(OPT_SIZE$cast(u16)); // PE.SizeOfOptionalHeader = offset between the optional header and the section table
+        shared_lib_file->write_u16(8226); // 0x2022 PE.Characteristics = IMAGE_FILE_EXECUTABLE_IMAGE | IMAGE_FILE_DLL  | IMAGE_FILE_LARGE_ADDRESS_AWARE
+
+        // 3. OPTIONAL HEADER, follows PE header
+        shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (OPT_OFFSET)]);
+        shared_lib_file->write_u16(523); // 0x20B Opt.Magic = Optional header signature PE32+
+        //shared_lib_file->write_u8(OPT_OFFSET + 2, 14); // Opt.MajorLinkerVersion 
+        //shared_lib_file->write_u8(OPT_OFFSET + 3, 29); // Opt.MinorLinkerVersion 
+        shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (OPT_OFFSET + 4)]);
+        shared_lib_file->write_u32((rdata_file_offset - code_file_offset)$cast(u32)); // Opt.SizeOfCode
+        shared_lib_file->write_u32((end_file_offset - rdata_file_offset)$cast(u32)); // Opt.SizeOfInitializedData 
+        shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (OPT_OFFSET + 16)]);
+        shared_lib_file->write_u32(0); // Opt.AddressOfEntryPoint = RVA where code execution should begin
+        shared_lib_file->write_u32(code_section_offset$cast(u32)); // Opt.BaseOfCode = The address that is relative to the image base of the beginning-of-code section when it is loaded into memory.
+        shared_lib_file->write_u64(6442450944); // 0x180000000 Opt.ImageBase = base address at which to load the program, 0x400000 is standard
+        shared_lib_file->write_u32(SECTION_ALIGNMENT$cast(u32)); // Opt.SectionAlignment = alignment of section in memory at run-time, 4096 is standard
+        shared_lib_file->write_u32(FILE_ALIGNMENT$cast(u32)); // Opt.FileAlignment = alignment of sections in file, 512 is standard
+        //shared_lib_file->write_u16(OPT_OFFSET + 40, 6); // Opt.MajorOperatingSystemVersion  = The major version number of the required operating system. 
+        shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (OPT_OFFSET + 48)]);
+        shared_lib_file->write_u16(4); // Opt.MajorSubsystemVersion = minimum OS version required to run this program
+        shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (OPT_OFFSET + 56)]);
+        shared_lib_file->write_u32(end_section_offset$cast(u32)); // Opt.SizeOfImage = total run-time memory size of all sections and headers
+        shared_lib_file->write_u32(code_file_offset$cast(u32)); // Opt.SizeOfHeaders = total file size of header info before the first section
+        shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (OPT_OFFSET + 68)]);
+        shared_lib_file->write_u16(3); // Opt.Subsystem = IMAGE_SUBSYSTEM_WINDOWS_CUI, command-line program
+        //shared_lib_file->write_u16(OPT_OFFSET + 68, 2); // Opt.Subsystem = IMAGE_SUBSYSTEM_WINDOWS_GUI
+        shared_lib_file->write_u16(352); // 0x160 Opt.DllCharacteristics = IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA | IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE | IMAGE_DLLCHARACTERISTICS_NX_COMPAT
+        shared_lib_file->write_u64(1048576); // 0x100000 Opt.SizeOfStackReserve = The size of the stack to reserve. Only SizeOfStackCommit is committed; the rest is made available one page at a time until the reserve size is reached. 
+        shared_lib_file->write_u64(4096); // 0x1000 Opt.SizeOfStackCommit  = The size of the stack to commit. 
+        shared_lib_file->write_u64(1048576); // 0x100000 Opt.SizeOfHeapReserve = The size of the heap to reserve. Only SizeOfHeapCommit is committed; the rest is made available one page at a time until the reserve size is reached. 
+        shared_lib_file->write_u64(4096); // 0x1000 Opt.SizeOfHeapCommit  = The size of the heap to commit. 
+        shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (OPT_OFFSET + 108)]);
+        shared_lib_file->write_u32(OPT_NUMBER_OF_RVA$cast(u32)); // Opt.NumberOfRvaAndSizes = number of data directories following
+        
+        // 4. DATA DIRECTORIES, follows optional header, 8 bytes per directory 
+        // Export Table
+        shared_lib_file->write_u32((rdata_section_offset + export_table_rva)$cast(u32)); // DataDir.VirtualAddress
+        shared_lib_file->write_u32(export_table_size$cast(u32)); // DataDir.Size
+        if (imports.size > 0) {
+            // Import Table
+            shared_lib_file->write_u32((rdata_section_offset + import_table_rva)$cast(u32)); // DataDir.VirtualAddress
+            shared_lib_file->write_u32(import_table_size$cast(u32)); // DataDir.Size
+            // Import Address Table
+            shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (OPT_OFFSET + 208)]);
+            shared_lib_file->write_u32((rdata_section_offset + import_address_table_rva)$cast(u32)); // DataDir.VirtualAddress
+            shared_lib_file->write_u32(import_address_table_size$cast(u32)); // DataDir.Size
+        }
+    
+        // 5. SECTION TABLE, follows data directories, 40 bytes
+        shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (SECTION_TEXT_OFFSET)]);
+        shared_lib_file->write_cstr(".text"); // name of 1st section
+        shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (SECTION_TEXT_OFFSET + 8)]);
+        shared_lib_file->write_u32(code_size$cast(u32)); // sectHdr.VirtualSize = size of the section in memory at run-time
+        shared_lib_file->write_u32(code_section_offset$cast(u32)); // sectHdr.VirtualAddress = RVA for the section
+        shared_lib_file->write_u32((rdata_file_offset - code_file_offset)$cast(u32)); // sectHdr.SizeOfRawData = size of the section data in the file
+        shared_lib_file->write_u32(code_file_offset$cast(u32)); // sectHdr.PointerToRawData = file offset of this section's data
+        shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (SECTION_TEXT_OFFSET + 36)]);
+        shared_lib_file->write_u32(1610612768); // 0x60000020 sectHdr.Characteristics = IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_CNT_CODE
+
+        shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (SECTION_RDATA_OFFSET)]);
+        shared_lib_file->write_cstr(".rdata"); // name of 1st section
+        shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (SECTION_RDATA_OFFSET + 8)]);
+        shared_lib_file->write_u32(rdata_size$cast(u32)); // sectHdr.VirtualSize = size of the section in memory at run-time
+        shared_lib_file->write_u32(rdata_section_offset$cast(u32)); // sectHdr.VirtualAddress = RVA for the section
+        shared_lib_file->write_u32((end_file_offset - rdata_file_offset)$cast(u32)); // sectHdr.SizeOfRawData = size of the section data in the file
+        shared_lib_file->write_u32(rdata_file_offset$cast(u32)); // sectHdr.PointerToRawData = file offset of this section's data
+        shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (SECTION_RDATA_OFFSET + 36)]);
+        shared_lib_file->write_u32(1073741888); // 0x40000040 sectHdr.Characteristics = IMAGE_SCN_MEM_READ | IMAGE_SCN_CNT_INITIALIZED_DATA
+
+        // 6. .TEXT SECTION, at sectHdr.PointerToRawData (aligned to Opt.FileAlignment)
+        {
+            code_offset: u64;
+
+            i: u64;
+            while (i < exxport.infos.size) {
+                code_offset = align_forward(code_offset, 16);
+                shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (512 + code_offset)]); // 0x200
+                shared_lib_file->write_u8array(exxport.infos[i].opcodes);
+                code_offset += exxport.infos[i].opcodes.size;
+
+                i += 1;
+            }
+        }
+
+        // 7. .RDATA SECTION, at sectHdr.PointerToRawData (aligned to Opt.FileAlignment)
+
+        shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (rdata_file_offset + export_table_rva + 4)]);
+        shared_lib_file->write_u32(4294967295$cast(u32)); // 0xFFFFFFFF Time/Date Stamp 
+        shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (rdata_file_offset + export_table_rva + 12)]);
+        shared_lib_file->write_u32((rdata_section_offset + export_name_table_rva)$cast(u32)); // Name RVA. The address of the ASCII string that contains the name of the DLL. This address is relative to the image base. 
+        shared_lib_file->write_u32(1); // Ordinal Base
+        shared_lib_file->write_u32(exxport.infos.size$cast(u32)); // Address Table Entries
+        shared_lib_file->write_u32(exxport.infos.size$cast(u32)); // Number of Name Pointers 
+        shared_lib_file->write_u32((rdata_section_offset + export_address_table_rva)$cast(u32)); // Export Address Table RVA 
+        shared_lib_file->write_u32((rdata_section_offset + export_name_pointer_table_rva)$cast(u32)); // Name Pointer RVA 
+        shared_lib_file->write_u32((rdata_section_offset + export_ordinal_table_rva)$cast(u32)); // Ordinal Table RVA 
+        
+        {
+            code_section_accum := code_section_offset;
+            i: u64;
+            while (i < exxport.infos.size) {
+                code_section_accum = align_forward(code_section_accum, 16);
+                shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (rdata_file_offset + export_address_table_rva + 4 * i)]);
+                shared_lib_file->write_u32(code_section_accum$cast(u32)); // Export RVA Array 
+                code_section_accum += exxport.infos[i].opcodes.size;
+
+                i += 1;
+            }
+        }
+
+        {
+            export_name_table_offset := rdata_section_offset + export_name_table_rva;
+            export_name_table_offset += exxport.filename.size + 1;
+            i: u64;
+            while (i < exxport.infos.size) {
+                shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (rdata_file_offset + export_name_pointer_table_rva + 4 * i)]);
+                shared_lib_file->write_u32(export_name_table_offset$cast(u32));
+                export_name_table_offset += exxport.infos[export_name_indirection[i]].name.size + 1;
+
+                i += 1;
+            }
+        }
+        
+        {
+            i: u64;
+            while (i < exxport.infos.size) {
+                shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (rdata_file_offset + export_ordinal_table_rva + 2 * i)]);
+                shared_lib_file->write_u16(export_name_indirection[i]$cast(u16)); // Ordinal Table RVA 
+
+                i += 1;
+            }
+        }
+        
+        {
+            export_name_table_offset := export_name_table_rva;
+            shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (rdata_file_offset + export_name_table_offset)]);
+            shared_lib_file->write_cstr(exxport.filename);
+            export_name_table_offset += exxport.filename.size + 1;
+
+            i: u64;
+            while (i < exxport.infos.size) {
+                shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (rdata_file_offset + export_name_table_offset)]);
+                shared_lib_file->write_cstr(exxport.infos[export_name_indirection[i]].name);
+                export_name_table_offset += exxport.infos[export_name_indirection[i]].name.size + 1;
+
+                i += 1;
+            }
+        }
+
+        ////////////////
+
+        {
+            i: u64;
+            while (i < imports.size) {
+                shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (rdata_file_offset + import_table_rva + 20 * i)]);
+                shared_lib_file->write_u32((rdata_section_offset + import_table_rvas[i].lookup_table)$cast(u32)); // Lookup Table RVA
+                shared_lib_file->write_u32(0); // Time/Date Stamp 
+                shared_lib_file->write_u32(0); // Forwarder Chain index, not in use 
+                shared_lib_file->write_u32((rdata_section_offset + import_table_rvas[i].name)$cast(u32)); // Name RVA. The address of the ASCII string that contains the name of the DLL. This address is relative to the image base. 
+                shared_lib_file->write_u32((rdata_section_offset + import_table_rvas[i].address_table)$cast(u32)); // address Table Rva
+
+                i += 1;
+            }
+        }
+
+        {
+            i: u64;
+            while (i < imports.size) {
+                import_name_table_offset := import_table_rvas[i].name_table;
+                shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (rdata_file_offset + import_table_rvas[i].name)]);
+                shared_lib_file->write_cstr(imports[i].filename);
+                
+                j: u64;
+                while (j < imports[i].imports.size) {
+                    import_name_table_offset = align_forward(import_name_table_offset, 2);
+                    shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (rdata_file_offset + import_table_rvas[i].address_table + 8 * j)]);
+                    shared_lib_file->write_u64(rdata_section_offset + import_name_table_offset); // Lookup Entry
+                    shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (rdata_file_offset + import_table_rvas[i].lookup_table + 8 * j)]);
+                    shared_lib_file->write_u64(rdata_section_offset + import_name_table_offset); // Lookup Entry
+                    shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (rdata_file_offset + import_name_table_offset)]);
+                    shared_lib_file->write_u16(imports[i].imports[j].index$cast(u16));
+                    shared_lib_file->write_cstr(imports[i].imports[j].name);
+                    import_name_table_offset += 2 + imports[i].imports[j].name.size + 1;
+
+                    j += 1;
+                }
+
+                i += 1;
+            }
+        }
+
+        //////////////////////////
+
+        shared_lib_file->close();
+    } #elif #target == Target.X86_64_SYSTEM_V_CLANG {
+        
+    }
+}
+
+#if #target == Target.X86_64_WINDOWS_CLANG {
+    #uninitialized
+    cexport __imp_LoadLibraryA: (cstr) => raw;
+
+    #uninitialized
+    cexport __imp_GetProcAddress: (raw, cstr) => () => void;
+}
+
+fn load_function(filename: str, function_name: str) => () => void {
+    #if #target == Target.X86_64_WINDOWS_CLANG {
+        hGetProcIDDLL := __imp_LoadLibraryA(filename$cast(cstr));
+
+        if (hGetProcIDDLL == null) {
+            return null;
+        }
+
+        return __imp_GetProcAddress(hGetProcIDDLL, function_name$cast(cstr));
+    } #elif #target == Target.X86_64_SYSTEM_V_CLANG {
+        return null;
+    }
+}
+//*/

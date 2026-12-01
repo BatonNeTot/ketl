@@ -57,3 +57,27 @@ export fn uint_to_str(value: u64, radix: u8) => str {
 
     return buffer;
 }
+
+export fn compare(lhs: str, rhs: str) => i8 {
+    length := lhs.size;
+    if (rhs.size < length) {
+        length = rhs.size;
+    }
+
+    i: u64;
+    while (i < length) {
+        diff := (lhs[i] - rhs[i])$cast(i8);
+        if (diff != 0) {
+            return diff;
+        }
+        i += 1;
+    }
+
+    if (rhs.size > length) {
+        return -rhs[length]$cast(i8);
+    }
+    if (lhs.size > length) {
+        return lhs[length]$cast(i8);
+    }
+    return 0;
+}
