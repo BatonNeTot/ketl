@@ -574,6 +574,8 @@ class Parser {
         }
         context->token_consume(Token.Type.SQUARE_RIGHT, "Expected ']' after expression.");
 
+        if (context.hir_builder == null) return (-1)$cast(HIR.VarId);
+
         src_info := HIR.SrcInfo.merge(context->get_var(var_id).src_info, HIR.SrcInfo.from_token(context.source_info.filename, context->current_token(1)));
 
         var_as_type := context->get_var_as_type(var_id);
@@ -1613,6 +1615,16 @@ class Parser {
 
         context->token_consume(Token.Type.CURLY_LEFT, "Expected '{' after class name.");
 
+        if (context.hir_builder == null) {
+            while (!context->token_check(Token.Type.CURLY_RIGHT) && !context->token_check(Token.Type.EOF)) {
+                context->parse_class_declaration_inner();
+            }
+
+            context->token_consume(Token.Type.CURLY_RIGHT, "Expected '}' in the end of a class declaration.");
+
+            return StatementInfo.construct(StatementInfo.ReturnInfo.Undefined, StatementInfo.BlockStatus.Undefined);
+        }
+
         name := context->token_str(id_token);
         class_type := TypeClass.construct(name, context.hir_builder.namespace, context.hir_builder.exxport);
         class_namespace := class_type.namespace;
@@ -1728,6 +1740,10 @@ class Parser {
         }
 
         context->token_consume(Token.Type.CURLY_RIGHT, "Expected '}' at the end of an enum declaration.");
+
+        if (context.hir_builder == null) {
+            return StatementInfo.construct(StatementInfo.ReturnInfo.Undefined, StatementInfo.BlockStatus.Undefined);
+        }
 
         name := context->token_str(id_token);
         enum_type := TypeEnum.construct(name, context.hir_builder.namespace, parent_primitive, enum_constants);
@@ -1988,6 +2004,35 @@ class Parser {
 
     fn parse_while_statement(context: Context) => StatementInfo {
         context->token_advance(); // while
+
+        if (context.hir_builder == null) {
+            context->token_consume(Token.Type.PARENTHESIS_LEFT, "Expected '(' after 'while' keyword.");
+            expr_id := context->parse_expression();
+            
+            context->token_consume(Token.Type.PARENTHESIS_RIGHT, "Expected ')' after 'while' statement expression.");
+
+            unprocessed_breaks_mark := context.unprocessed_breaks.size;
+            unprocessed_continues_mark := context.unprocessed_continues.size;
+            old_break_available := context.break_available;
+            old_continue_available := context.continue_available;
+            context.break_available = true;
+            context.continue_available = true;
+
+            body_block_info := context->parse_statement();
+
+            while (unprocessed_breaks_mark < context.unprocessed_breaks.size) {
+                context.unprocessed_breaks->pop();
+            }
+            while (unprocessed_continues_mark < context.unprocessed_continues.size) {
+                context.unprocessed_continues->pop();
+            }
+            context.break_available = old_break_available;
+            context.continue_available = old_continue_available;
+
+            return_info := body_block_info.return_info & StatementInfo.ReturnInfo.TypeUndef;
+
+            return StatementInfo.construct(return_info, StatementInfo.BlockStatus.Undefined);
+        }
 
         first_block := context.hir_builder->reserve_blocks(2);
         expr_block := first_block;
