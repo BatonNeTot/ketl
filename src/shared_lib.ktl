@@ -197,13 +197,13 @@ fn flush_library(exxport: ExportHeader, imports: ImportHeader[]) {
         SECTION_RDATA_OFFSET := SECTION_TEXT_OFFSET + 40;
         SECTION_END_OFFSET := SECTION_RDATA_OFFSET + 40;
 
-        SECTION_ALIGNMENT := 4096$cast(u64); // 0x1000
+        SECTION_ALIGNMENT := 0x1000$cast(u64);
 
         code_section_offset := SECTION_ALIGNMENT;
         rdata_section_offset := align_forward(code_section_offset + code_size, SECTION_ALIGNMENT);
         end_section_offset := align_forward(rdata_section_offset + rdata_size, SECTION_ALIGNMENT);
 
-        FILE_ALIGNMENT := 512$cast(u64); // 0x200
+        FILE_ALIGNMENT := 0x200$cast(u64);
 
         code_file_offset := align_forward(SECTION_END_OFFSET, FILE_ALIGNMENT);
         rdata_file_offset := align_forward(code_file_offset + code_size, FILE_ALIGNMENT);
@@ -222,16 +222,16 @@ fn flush_library(exxport: ExportHeader, imports: ImportHeader[]) {
         // 2. PE HEADER, at offset DOS.e_lfanew, 24 bytes
         shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (PE_OFFSET - 4)]);
         shared_lib_file->write_cstr("PE" .. char[2]); // PE header signature is 'PE\0\0'
-        shared_lib_file->write_u16(34404); // 0x8664 PE.Machine = IMAGE_FILE_MACHINE_AMD64
+        shared_lib_file->write_u16(0x8664); // PE.Machine = IMAGE_FILE_MACHINE_AMD64
         shared_lib_file->write_u16(2); // PE.NumberOfSections
         //shared_lib_file->write_u32(0x6910F4B6); // Time data
         shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (PE_OFFSET + 16)]);
         shared_lib_file->write_u16(OPT_SIZE$cast(u16)); // PE.SizeOfOptionalHeader = offset between the optional header and the section table
-        shared_lib_file->write_u16(8226); // 0x2022 PE.Characteristics = IMAGE_FILE_EXECUTABLE_IMAGE | IMAGE_FILE_DLL  | IMAGE_FILE_LARGE_ADDRESS_AWARE
+        shared_lib_file->write_u16(0x2022); // PE.Characteristics = IMAGE_FILE_EXECUTABLE_IMAGE | IMAGE_FILE_DLL  | IMAGE_FILE_LARGE_ADDRESS_AWARE
 
         // 3. OPTIONAL HEADER, follows PE header
         shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (OPT_OFFSET)]);
-        shared_lib_file->write_u16(523); // 0x20B Opt.Magic = Optional header signature PE32+
+        shared_lib_file->write_u16(0x20B); // Opt.Magic = Optional header signature PE32+
         //shared_lib_file->write_u8(OPT_OFFSET + 2, 14); // Opt.MajorLinkerVersion 
         //shared_lib_file->write_u8(OPT_OFFSET + 3, 29); // Opt.MinorLinkerVersion 
         shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (OPT_OFFSET + 4)]);
@@ -240,7 +240,7 @@ fn flush_library(exxport: ExportHeader, imports: ImportHeader[]) {
         shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (OPT_OFFSET + 16)]);
         shared_lib_file->write_u32(0); // Opt.AddressOfEntryPoint = RVA where code execution should begin
         shared_lib_file->write_u32(code_section_offset$cast(u32)); // Opt.BaseOfCode = The address that is relative to the image base of the beginning-of-code section when it is loaded into memory.
-        shared_lib_file->write_u64(6442450944); // 0x180000000 Opt.ImageBase = base address at which to load the program, 0x400000 is standard
+        shared_lib_file->write_u64(0x180000000); // Opt.ImageBase = base address at which to load the program, 0x400000 is standard
         shared_lib_file->write_u32(SECTION_ALIGNMENT$cast(u32)); // Opt.SectionAlignment = alignment of section in memory at run-time, 4096 is standard
         shared_lib_file->write_u32(FILE_ALIGNMENT$cast(u32)); // Opt.FileAlignment = alignment of sections in file, 512 is standard
         //shared_lib_file->write_u16(OPT_OFFSET + 40, 6); // Opt.MajorOperatingSystemVersion  = The major version number of the required operating system. 
@@ -252,11 +252,11 @@ fn flush_library(exxport: ExportHeader, imports: ImportHeader[]) {
         shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (OPT_OFFSET + 68)]);
         shared_lib_file->write_u16(3); // Opt.Subsystem = IMAGE_SUBSYSTEM_WINDOWS_CUI, command-line program
         //shared_lib_file->write_u16(OPT_OFFSET + 68, 2); // Opt.Subsystem = IMAGE_SUBSYSTEM_WINDOWS_GUI
-        shared_lib_file->write_u16(352); // 0x160 Opt.DllCharacteristics = IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA | IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE | IMAGE_DLLCHARACTERISTICS_NX_COMPAT
-        shared_lib_file->write_u64(1048576); // 0x100000 Opt.SizeOfStackReserve = The size of the stack to reserve. Only SizeOfStackCommit is committed; the rest is made available one page at a time until the reserve size is reached. 
-        shared_lib_file->write_u64(4096); // 0x1000 Opt.SizeOfStackCommit  = The size of the stack to commit. 
-        shared_lib_file->write_u64(1048576); // 0x100000 Opt.SizeOfHeapReserve = The size of the heap to reserve. Only SizeOfHeapCommit is committed; the rest is made available one page at a time until the reserve size is reached. 
-        shared_lib_file->write_u64(4096); // 0x1000 Opt.SizeOfHeapCommit  = The size of the heap to commit. 
+        shared_lib_file->write_u16(0x160); // Opt.DllCharacteristics = IMAGE_DLLCHARACTERISTICS_HIGH_ENTROPY_VA | IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE | IMAGE_DLLCHARACTERISTICS_NX_COMPAT
+        shared_lib_file->write_u64(0x100000); // Opt.SizeOfStackReserve = The size of the stack to reserve. Only SizeOfStackCommit is committed; the rest is made available one page at a time until the reserve size is reached. 
+        shared_lib_file->write_u64(0x1000); // Opt.SizeOfStackCommit  = The size of the stack to commit. 
+        shared_lib_file->write_u64(0x100000); // Opt.SizeOfHeapReserve = The size of the heap to reserve. Only SizeOfHeapCommit is committed; the rest is made available one page at a time until the reserve size is reached. 
+        shared_lib_file->write_u64(0x1000); // Opt.SizeOfHeapCommit  = The size of the heap to commit. 
         shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (OPT_OFFSET + 108)]);
         shared_lib_file->write_u32(OPT_NUMBER_OF_RVA$cast(u32)); // Opt.NumberOfRvaAndSizes = number of data directories following
         
@@ -283,7 +283,7 @@ fn flush_library(exxport: ExportHeader, imports: ImportHeader[]) {
         shared_lib_file->write_u32((rdata_file_offset - code_file_offset)$cast(u32)); // sectHdr.SizeOfRawData = size of the section data in the file
         shared_lib_file->write_u32(code_file_offset$cast(u32)); // sectHdr.PointerToRawData = file offset of this section's data
         shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (SECTION_TEXT_OFFSET + 36)]);
-        shared_lib_file->write_u32(1610612768); // 0x60000020 sectHdr.Characteristics = IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_CNT_CODE
+        shared_lib_file->write_u32(0x60000020); // sectHdr.Characteristics = IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_EXECUTE | IMAGE_SCN_CNT_CODE
 
         shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (SECTION_RDATA_OFFSET)]);
         shared_lib_file->write_cstr(".rdata"); // name of 1st section
@@ -293,7 +293,7 @@ fn flush_library(exxport: ExportHeader, imports: ImportHeader[]) {
         shared_lib_file->write_u32((end_file_offset - rdata_file_offset)$cast(u32)); // sectHdr.SizeOfRawData = size of the section data in the file
         shared_lib_file->write_u32(rdata_file_offset$cast(u32)); // sectHdr.PointerToRawData = file offset of this section's data
         shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (SECTION_RDATA_OFFSET + 36)]);
-        shared_lib_file->write_u32(1073741888); // 0x40000040 sectHdr.Characteristics = IMAGE_SCN_MEM_READ | IMAGE_SCN_CNT_INITIALIZED_DATA
+        shared_lib_file->write_u32(0x40000040); // sectHdr.Characteristics = IMAGE_SCN_MEM_READ | IMAGE_SCN_CNT_INITIALIZED_DATA
 
         // 6. .TEXT SECTION, at sectHdr.PointerToRawData (aligned to Opt.FileAlignment)
         {
@@ -302,7 +302,7 @@ fn flush_library(exxport: ExportHeader, imports: ImportHeader[]) {
             i: u64;
             while (i < exxport.infos.size) {
                 code_offset = align_forward(code_offset, 16);
-                shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (512 + code_offset)]); // 0x200
+                shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (0x200 + code_offset)]);
                 shared_lib_file->write_u8array(exxport.infos[i].opcodes);
                 code_offset += exxport.infos[i].opcodes.size;
 
@@ -313,7 +313,7 @@ fn flush_library(exxport: ExportHeader, imports: ImportHeader[]) {
         // 7. .RDATA SECTION, at sectHdr.PointerToRawData (aligned to Opt.FileAlignment)
 
         shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (rdata_file_offset + export_table_rva + 4)]);
-        shared_lib_file->write_u32(4294967295$cast(u32)); // 0xFFFFFFFF Time/Date Stamp 
+        shared_lib_file->write_u32(0xFFFFFFFF$cast(u32)); // Time/Date Stamp 
         shared_lib_file->write_u8array(u8[shared_lib_file->tell() - (rdata_file_offset + export_table_rva + 12)]);
         shared_lib_file->write_u32((rdata_section_offset + export_name_table_rva)$cast(u32)); // Name RVA. The address of the ASCII string that contains the name of the DLL. This address is relative to the image base. 
         shared_lib_file->write_u32(1); // Ordinal Base

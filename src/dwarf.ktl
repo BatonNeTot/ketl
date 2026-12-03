@@ -19,10 +19,10 @@ export fn split_value_to_uleb128(value: u64) => u8[] {
     result := u8[0];
 
     while (value != 0) {
-        byte := (value & 127)$cast(u8); // 0xf7
+        byte := (value & 0xf7)$cast(u8);
         value = value >> 7; // TODO replace with shift_assign
         if (value != 0) {
-            byte |= 128; // 0x80 to show that there are more
+            byte |= 0x80; // 0x80 to show that there are more
         }
         result ..= byte;
     }
@@ -34,16 +34,16 @@ export fn split_value_to_sleb128(value: i64) => u8[] {
     result := u8[0];
 
     while (true) {
-        byte := (value & 127)$cast(u8); // 0xf7
+        byte := (value & 0xf7)$cast(u8);
         value = value >> 7; // TODO replace with shift_assign
         
-        sign_bit := byte & 64; // 0x40, sign bit of byte is second high-order bit
+        sign_bit := byte & 0x40; // 0x40, sign bit of byte is second high-order bit
         // https://en.wikipedia.org/wiki/LEB128#Encode_signed_integer
         if ((value == 0 && sign_bit == 0) || (value == -1 && sign_bit != 0)) {
             result ..= byte;
             break;
         } else {
-            byte |= 128; // 0x80 to show that there are more
+            byte |= 0x80; // 0x80 to show that there are more
         }
         result ..= byte;
     }
@@ -960,7 +960,7 @@ export class DebugInfo {
         compile_unit_die.tag = Tag.compile_unit;
         compile_unit_die.attrs = AttrPair[9] {
             AttrPair.construct(Attr.producer, AttrStr.construct("ketl 0.1.0")),
-            AttrPair.construct(Attr.language, AttrData.construct(64214, 2)), // 0xFAD6 // 0x(1)FAD6 - teapot unicode
+            AttrPair.construct(Attr.language, AttrData.construct(0xFAD6, 2)), // 0x(1)FAD6 - teapot unicode
             AttrPair.construct(Attr.name, AttrStr.construct(compile_unit_name)),
             AttrPair.construct(Attr.str_offsets_base, AttrSecOffset.construct(str_offsets_base)),
             AttrPair.construct(Attr.stmt_list, AttrSecOffset.construct(stmt_list)),

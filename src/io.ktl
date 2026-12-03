@@ -424,14 +424,14 @@ export class FileInfo {
         RegularFile,
     }
 
-    #shared _S_IFMT:   u16 = 61440; // 0xF000
-    #shared _S_IFDIR:  u16 = 16384;  // 0x4000
-    #shared _S_IFCHR:  u16 = 8192;  // 0x2000
-    #shared _S_IFIFO:  u16 = 4096;  // 0x1000
-    #shared _S_IFREG:  u16 = 32768;  // 0x8000
-    #shared _S_IREAD:  u16 = 256;  // 0x0100
-    #shared _S_IWRITE: u16 = 128; // 0x0080
-    #shared _S_IEXEC:  u16 = 64;  // 0x0040
+    #shared _S_IFMT:   u16 = 0xF000;
+    #shared _S_IFDIR:  u16 = 0x4000; 
+    #shared _S_IFCHR:  u16 = 0x2000;
+    #shared _S_IFIFO:  u16 = 0x1000;
+    #shared _S_IFREG:  u16 = 0x8000;
+    #shared _S_IREAD:  u16 = 0x0100;
+    #shared _S_IWRITE: u16 = 0x0080;
+    #shared _S_IEXEC:  u16 = 0x0040;
 
     #shared _S_IRWXU:  u16 = (_S_IREAD | _S_IWRITE | _S_IEXEC);
     #shared _S_IRUSR:  u16 = _S_IREAD;
