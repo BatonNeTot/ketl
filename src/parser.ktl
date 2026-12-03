@@ -433,12 +433,65 @@ class Parser {
         }
 
         return error_var();
-    }
+    } 
 
-    fn parse_number(context: Context) => HIR.VarId {
+    fn parse_integer(context: Context) => HIR.VarId {
         if (context.hir_builder == null) return (-1)$cast(HIR.VarId);
         token := context->current_token(1);
-        return context.hir_builder->push_literal_number(context->token_str(token)$cast(u64), HIR.SrcInfo.from_token(context.source_info.filename, token));
+        src_info := HIR.SrcInfo.from_token(context.source_info.filename, token);
+        string := context->token_str(token);
+
+        radix := 10$cast(u64);
+        accum: u64;
+
+        if (string.size >= 2) {
+            header := string[:2];
+            if (header[0] == '0') {
+                if (header[1] == 'b' || header[1] == 'B') {
+                    radix = 2;
+                    string = string[2:];
+                }
+                if (header[1] == 'x' || header[1] == 'X') {
+                    radix = 16;
+                    string = string[2:];
+                }
+            }
+        }
+        
+        {
+            i: u64;
+            while (i < string.size) {
+                digit: u64;
+                digit_symbol := string[i];
+
+                if (digit_symbol == '_') {
+                    i += 1;
+                    continue;
+                }
+
+                if (digit_symbol >= '0' && digit_symbol <= '9') {
+                    digit = (digit_symbol - '0')$cast(u64);
+                } else if (digit_symbol >= 'a' && digit_symbol <= 'z') {
+                    digit = 10 + (digit_symbol - 'a')$cast(u64);
+                } else if (digit_symbol >= 'A' && digit_symbol <= 'Z') {
+                    digit = 10 + (digit_symbol - 'A')$cast(u64);
+                } else {
+                    assert(false);
+                }
+
+                if (digit >= radix) {
+                    context->error(src_info.source_offset, src_info.length, "Digit in the literal is outside of the radix range.");
+                    return context.hir_builder->push_empty_error_var(src_info);
+                }
+
+                accum *= radix;
+                accum += digit;
+
+                i += 1;
+            }
+        }
+
+        return context.hir_builder->push_literal_number(accum, src_info);
     }
 
     fn parse_string(context: Context) => HIR.VarId {
@@ -1171,7 +1224,7 @@ class Parser {
 
     #shared parse_rules := ParseRule[Token.Type$count]{
         Token.Type.ID                         => ParseRule.construct(parse_identificator, null,                        null,                        Precedence.Primary),
-        Token.Type.LITERAL_INTEGER            => ParseRule.construct(parse_number,        null,                        null,                        Precedence.Primary), 
+        Token.Type.LITERAL_INTEGER            => ParseRule.construct(parse_integer,       null,                        null,                        Precedence.Primary), 
         Token.Type.LITERAL_STRING             => ParseRule.construct(parse_string,        null,                        null,                        Precedence.Primary), 
         Token.Type.LITERAL_CHAR               => ParseRule.construct(parse_char,          null,                        null,                        Precedence.Primary), 
         Token.Type.PARENTHESIS_LEFT           => ParseRule.construct(parse_grouping,      parse_call,                  null,                        Precedence.Call),

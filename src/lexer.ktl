@@ -85,11 +85,12 @@ export class Lexer {
     }
 
     fn get_symbol(lexer: Lexer) => char {
-        // TODO
-        // replace all direct source[index] access with analog of this func
-        // parse escaping character here
+        return lexer->peek_symbol(0);
+    }
+
+    fn peek_symbol(lexer: Lexer, offset: u64) => char {
         symbol := '\0';
-        offset := lexer.offset;
+        offset += lexer.offset;
         if (offset < lexer.source.size) {
             symbol = lexer.source[offset];
         }
@@ -99,8 +100,7 @@ export class Lexer {
     fn parse_next_line(lexer: Lexer, next_symbol: char) => bool {
         if (next_symbol == '\r') {
 
-            offset := lexer.offset;
-            if (offset + 1 < lexer.source.size && lexer.source[offset + 1] == '\n') {
+            if (lexer->peek_symbol(1) == '\n') {
                 lexer.offset += 2;
             } else {
                 lexer.offset += 1;
@@ -119,12 +119,11 @@ export class Lexer {
     }
 
     fn parse_comments(lexer: Lexer, next_symbol: char) => bool {
-        offset := lexer.offset;
-        if (next_symbol != '/' || offset + 1 >= lexer.source.size) {
+        if (next_symbol != '/' || lexer->peek_symbol(1) == '\0') {
             return false;
         }
 
-        next_symbol = lexer.source[offset + 1];
+        next_symbol = lexer->peek_symbol(1);
 
         // single line comment
         if (next_symbol == '/') {
@@ -152,7 +151,7 @@ export class Lexer {
                     break;
                 }
 
-                if (next_symbol == '*' && lexer.offset + 1 < lexer.source.size && lexer.source[lexer.offset + 1] == '/') {
+                if (next_symbol == '*' && lexer->peek_symbol(1) == '/') {
                     lexer.offset += 2;
                     break;
                 }
@@ -263,7 +262,7 @@ export class Lexer {
         return true;
     }
 
-    fn parse_literal_integer(lexer: Lexer, next_symbol: char) => bool {
+    fn parse_literal_number(lexer: Lexer, next_symbol: char) => bool {
         if (!lexer.is_numeric(next_symbol)) {
             return false;
         }
@@ -271,14 +270,39 @@ export class Lexer {
         literal_start_offset := lexer.offset;
         lexer.offset += 1;
 
-
-        while (true) {
-            next_symbol = lexer->get_symbol();
-            if (!lexer.is_numeric(next_symbol)) {
-                break;
-            }
-            
+        after_symbol := lexer->get_symbol();
+        if (next_symbol == '0' && after_symbol == 'b' || after_symbol == 'B') {
             lexer.offset += 1;
+            while (true) {
+                next_symbol = lexer->get_symbol();
+                if (next_symbol != '0' && next_symbol != '1' && next_symbol != '_') {
+                    break;
+                }
+                
+                lexer.offset += 1;
+            }
+        } else if (next_symbol == '0' && after_symbol == 'x' || after_symbol == 'X') {
+            lexer.offset += 1;
+            while (true) {
+                next_symbol = lexer->get_symbol();
+                if (!lexer.is_numeric(next_symbol) 
+                    && !(next_symbol >= 'a' && next_symbol <= 'f') 
+                    && !(next_symbol >= 'A' && next_symbol <= 'F')
+                    && next_symbol != '_') {
+                    break;
+                }
+                
+                lexer.offset += 1;
+            }
+        } else {
+            while (true) {
+                next_symbol = lexer->get_symbol();
+                if (!lexer.is_numeric(next_symbol) && next_symbol != '_') {
+                    break;
+                }
+                
+                lexer.offset += 1;
+            }
         }
 
         literal_length := lexer.offset - literal_start_offset;
@@ -801,7 +825,7 @@ export class Lexer {
                 continue;
             }
 
-            if (lexer->parse_literal_integer(next_symbol)) {
+            if (lexer->parse_literal_number(next_symbol)) {
                 continue;
             }
 
