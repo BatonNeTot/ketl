@@ -1,5 +1,54 @@
 //🫖ketl
 
+export class BinaryBuffer {
+    array: u8[];
+
+    export fn construct() => BinaryBuffer {
+        obj := BinaryBuffer();
+        obj.array = u8[0];
+        return obj;
+    }
+
+    export fn size(buffer: BinaryBuffer) => u64 {
+        return buffer.array.size;
+    }
+
+    export fn reset(buffer: BinaryBuffer) {
+        buffer.array->clear();
+    }
+
+    export fn write_u8(buffer: BinaryBuffer, value: u8) => BinaryBuffer {
+        buffer.array ..= value;
+        return buffer;
+    }
+
+    export fn write_u16(buffer: BinaryBuffer, value: u16) => BinaryBuffer {
+        buffer.array ..= value$cast(u8);
+        buffer.array ..= (value >> 8)$cast(u8);
+        return buffer;
+    }
+
+    export fn write_u32(buffer: BinaryBuffer, value: u32) => BinaryBuffer {
+        buffer.array ..= value$cast(u8);
+        buffer.array ..= (value >> 8)$cast(u8);
+        buffer.array ..= (value >> 16)$cast(u8);
+        buffer.array ..= (value >> 24)$cast(u8);
+        return buffer;
+    }
+
+    export fn write_u64(buffer: BinaryBuffer, value: u64) => BinaryBuffer {
+        buffer.array ..= value$cast(u8);
+        buffer.array ..= (value >> 8)$cast(u8);
+        buffer.array ..= (value >> 16)$cast(u8);
+        buffer.array ..= (value >> 24)$cast(u8);
+        buffer.array ..= (value >> 32)$cast(u8);
+        buffer.array ..= (value >> 40)$cast(u8);
+        buffer.array ..= (value >> 48)$cast(u8);
+        buffer.array ..= (value >> 56)$cast(u8);
+        return buffer;
+    }
+}
+
 class CFile {}
 
 export class File {

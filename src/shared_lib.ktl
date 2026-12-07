@@ -22,18 +22,15 @@ class ImportHeader {
     imports: ImportInfo[];
 }
 
-#if #target == Target.X86_64_WINDOWS_CLANG {
-    class ImportTableRVAInfo {
-        address_table: u64;
-        lookup_table: u64;
-        name_table: u64;
-        name: u64;
-    }
+class ImportTableRVAInfo {
+    address_table: u64;
+    lookup_table: u64;
+    name_table: u64;
+    name: u64;
 }
 
-
-fn flush_library(exxport: ExportHeader, imports: ImportHeader[]) {
-    #if #target == Target.X86_64_WINDOWS_CLANG {
+fn flush_library(target: Target, exxport: ExportHeader, imports: ImportHeader[]) {
+    if (target == Target.X86_64_WINDOWS_CLANG) {
         import "common" take align_forward
 
         export_name_indirection := u64[exxport.infos.size];
@@ -420,7 +417,7 @@ fn flush_library(exxport: ExportHeader, imports: ImportHeader[]) {
         //////////////////////////
 
         shared_lib_file->close();
-    } #elif #target == Target.X86_64_SYSTEM_V_CLANG {
+    } else if (target == Target.X86_64_SYSTEM_V_CLANG) {
         
     }
 }
