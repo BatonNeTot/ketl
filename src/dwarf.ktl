@@ -27,6 +27,9 @@ export fn split_value_to_uleb128(value: u64) => u8[] {
         result ..= byte;
     }
 
+    if (result.size == 0) {
+        result ..= 0;
+    }
     return result;
 }
 
@@ -48,6 +51,9 @@ export fn split_value_to_sleb128(value: i64) => u8[] {
         result ..= byte;
     }
 
+    if (result.size == 0) {
+        result ..= 0;
+    }
     return result;
 }
 
@@ -453,7 +459,7 @@ class AttrStr {
 
     fn print(attr: AttrValue, tag: Attr, print_data_directive: (DataDirective, str) => u32) => u32 {
         self := attr$cast(AttrStr);
-        return print_data(self.index$cast(str) .. "                               # DW_AT_" .. tag->to_str(), self.form, print_data_directive);
+        return print_data(self.index, "DW_AT_" .. tag->to_str(), self.form, print_data_directive);
     }
 }
 
@@ -493,21 +499,52 @@ class AttrAddr {
     }
 }
 
-fn print_data(value: str, form: Form, print_data_directive: (DataDirective, str) => u32) => u32 {
+fn print_data(value: u64, comment: str, form: Form, print_data_directive: (DataDirective, str) => u32) => u32 {
     size: u32;
     switch (form) {
-        case Form.data1 => size += print_data_directive(DataDirective.Bit8, value);
-        case Form.data2 => size += print_data_directive(DataDirective.Bit16, value);
-        case Form.data4 => size += print_data_directive(DataDirective.Bit32, value);
-        case Form.data8 => size += print_data_directive(DataDirective.Bit64, value);
+        case Form.data1 => size += print_data_directive(DataDirective.Bit8, value$cast(str) .. "                               # " .. comment);
+        case Form.data2 => size += print_data_directive(DataDirective.Bit16, value$cast(str) .. "                               # " .. comment);
+        case Form.data4 => size += print_data_directive(DataDirective.Bit32, value$cast(str) .. "                               # " .. comment);
+        case Form.data8 => size += print_data_directive(DataDirective.Bit64, value$cast(str) .. "                               # " .. comment);
+        case Form.data16 => assert(false);
+        case Form.udata => {
+            first := true;
+            for (byte := split_value_to_uleb128(value)) {
+                if (!first) {
+                    print_data_directive(DataDirective.Bit8, byte$cast(str));
+                } else {
+                    print_data_directive(DataDirective.Bit8, byte$cast(str) .. "                               # " .. comment);
+                    first = false;
+                }
+            }
+        }
+        case Form.ref1 => size += print_data_directive(DataDirective.Bit8, value$cast(str) .. "                               # " .. comment);
+        case Form.ref2 => size += print_data_directive(DataDirective.Bit16, value$cast(str) .. "                               # " .. comment);
+        case Form.ref4 => size += print_data_directive(DataDirective.Bit32, value$cast(str) .. "                               # " .. comment);
+        case Form.ref8 => size += print_data_directive(DataDirective.Bit64, value$cast(str) .. "                               # " .. comment);
+        case Form.strx1 => size += print_data_directive(DataDirective.Bit8, value$cast(str) .. "                               # " .. comment);
+        case Form.strx2 => size += print_data_directive(DataDirective.Bit16, value$cast(str) .. "                               # " .. comment);
+        case Form.ref_udata => assert(false);
+        default => assert(false);
+    }
+    return size;
+}
+
+fn print_str_data(value: str, comment: str, form: Form, print_data_directive: (DataDirective, str) => u32) => u32 {
+    size: u32;
+    switch (form) {
+        case Form.data1 => size += print_data_directive(DataDirective.Bit8, value .. "                               # " .. comment);
+        case Form.data2 => size += print_data_directive(DataDirective.Bit16, value .. "                               # " .. comment);
+        case Form.data4 => size += print_data_directive(DataDirective.Bit32, value .. "                               # " .. comment);
+        case Form.data8 => size += print_data_directive(DataDirective.Bit64, value .. "                               # " .. comment);
         case Form.data16 => assert(false);
         case Form.udata => assert(false);
-        case Form.ref1 => size += print_data_directive(DataDirective.Bit8, value);
-        case Form.ref2 => size += print_data_directive(DataDirective.Bit16, value);
-        case Form.ref4 => size += print_data_directive(DataDirective.Bit32, value);
-        case Form.ref8 => size += print_data_directive(DataDirective.Bit64, value);
-        case Form.strx1 => size += print_data_directive(DataDirective.Bit8, value);
-        case Form.strx2 => size += print_data_directive(DataDirective.Bit16, value);
+        case Form.ref1 => size += print_data_directive(DataDirective.Bit8, value .. "                               # " .. comment);
+        case Form.ref2 => size += print_data_directive(DataDirective.Bit16, value .. "                               # " .. comment);
+        case Form.ref4 => size += print_data_directive(DataDirective.Bit32, value .. "                               # " .. comment);
+        case Form.ref8 => size += print_data_directive(DataDirective.Bit64, value .. "                               # " .. comment);
+        case Form.strx1 => size += print_data_directive(DataDirective.Bit8, value .. "                               # " .. comment);
+        case Form.strx2 => size += print_data_directive(DataDirective.Bit16, value .. "                               # " .. comment);
         case Form.ref_udata => assert(false);
         default => assert(false);
     }
@@ -527,7 +564,7 @@ class AttrAddrData {
             case 4 => self.form = Form.data4;
             case 8 => self.form = Form.data8;
             case 16 => self.form = Form.data16;
-            default => self.form = Form.udata;
+            default => assert(false);
         }
         self.value = value;
         return self;
@@ -535,7 +572,7 @@ class AttrAddrData {
 
     fn print(attr: AttrValue, tag: Attr, print_data_directive: (DataDirective, str) => u32) => u32 {
         self := attr$cast(AttrAddrData);
-        return print_data(self.value .. "                               # DW_AT_" .. tag->to_str(), self.form, print_data_directive);
+        return print_str_data(self.value, "DW_AT_" .. tag->to_str(), self.form, print_data_directive);
     }
 }
 
@@ -552,7 +589,19 @@ class AttrData {
             case 4 => self.form = Form.data4;
             case 8 => self.form = Form.data8;
             case 16 => self.form = Form.data16;
-            default => self.form = Form.udata;
+            default => {
+                if (value <= 0xFF) {
+                    self.form = Form.data1;
+                } else if (value <= 0xFFFF) {
+                    self.form = Form.data2;
+                } else if (value <= 0xFFFFFFFF) {
+                    self.form = Form.data4;
+                } else if (value <= 0xFFFFFFFFFFFFFFFF) {
+                    self.form = Form.data8;
+                } else {
+                    self.form = Form.udata;
+                }
+            }
         }
         self.value = value;
         return self;
@@ -560,7 +609,7 @@ class AttrData {
 
     fn print(attr: AttrValue, tag: Attr, print_data_directive: (DataDirective, str) => u32) => u32 {
         self := attr$cast(AttrData);
-        return print_data(self.value$cast(str) .. "                               # DW_AT_" .. tag->to_str(), self.form, print_data_directive);
+        return print_data(self.value, "DW_AT_" .. tag->to_str(), self.form, print_data_directive);
     }
 }
 
@@ -882,7 +931,7 @@ class AttrRef {
 
     fn print(attr: AttrValue, tag: Attr, print_data_directive: (DataDirective, str) => u32) => u32 {
         self := attr$cast(AttrRef);
-        return print_data(self.die.data_offset$cast(str) .. "                               # DW_AT_" .. tag->to_str(), self.form, print_data_directive);
+        return print_data(self.die.data_offset, "DW_AT_" .. tag->to_str(), self.form, print_data_directive);
     }
 }
 
@@ -1284,11 +1333,26 @@ export class DebugInfo {
             bucket.value = die;
 
             die.tag = DIE.Tag.enumeration_type;
-            die.attrs = AttrPair[3]{
+            die.attrs = AttrPair[4]{
                 AttrPair.construct(Attr.name, AttrStr.construct(type_enum.name)),
                 AttrPair.construct(Attr.type, AttrRef.construct(parent_type_die, 4)),
                 AttrPair.construct(Attr.byte_size, AttrData.construct(type_enum.size, 1)),
+                AttrPair.construct(Attr.enum_class, AttrValue.construct_empty(Form.flag_present)),
             };
+
+            die.children = DIE[0];
+            //*
+            for (constant := type_enum.constants) {
+                constant_die := DIE();
+
+                constant_die.tag = DIE.Tag.enumerator;
+                constant_die.attrs = AttrPair[2]{
+                    AttrPair.construct(Attr.name, AttrStr.construct(constant.name)),
+                    AttrPair.construct(Attr.const_value, AttrData.construct(constant.value.value, 0))
+                };
+
+                die.children ..= constant_die;
+            } //*/
 
             self->add_die(die);
             return die;
