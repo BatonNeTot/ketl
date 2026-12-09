@@ -19,7 +19,7 @@ export fn split_value_to_uleb128(value: u64) => u8[] {
     result := u8[0];
 
     while (value != 0) {
-        byte := (value & 0xf7)$cast(u8);
+        byte := (value & 0x7f)$cast(u8);
         value = value >> 7; // TODO replace with shift_assign
         if (value != 0) {
             byte |= 0x80; // 0x80 to show that there are more
@@ -37,7 +37,7 @@ export fn split_value_to_sleb128(value: i64) => u8[] {
     result := u8[0];
 
     while (true) {
-        byte := (value & 0xf7)$cast(u8);
+        byte := (value & 0x7f)$cast(u8);
         value = value >> 7; // TODO replace with shift_assign
         
         sign_bit := byte & 0x40; // 0x40, sign bit of byte is second high-order bit
