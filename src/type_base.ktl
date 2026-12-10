@@ -1,5 +1,7 @@
 //🫖ketl
 
+import "symbol" take Symbol
+
 export class Type {
     export enum Kind: u8{
         Primitive,
@@ -43,6 +45,7 @@ export class Type {
     kind: Kind;
     align: Align;
     size: u16;
+    symbol: Symbol;
 
     export fn is_pointer_kind(type: Type) => bool {
         if (type == null) {
@@ -110,15 +113,6 @@ export class Type {
         return type.kind == Type.Kind.Primitive && type$cast(TypePrimitive).signed;
     }
 
-    export fn get_full_name(type: Type) => str {
-        if (type != null && type.kind == Type.Kind.Class) {
-            import "type" take TypeClass
-            return type$cast(TypeClass)->get_full_name();
-        }
-
-        return type->get_name();
-    }
-
     export fn get_name(type: Type) => str {
         if (type == null) {
             return "<null>";
@@ -130,8 +124,7 @@ export class Type {
         }
 
         if (type.kind == Type.Kind.Enum) {
-            import "type" take TypeEnum
-            return type$cast(TypeEnum).name;
+            return type.symbol.name;
         }
 
         if (type.kind == Type.Kind.Function) {
@@ -163,8 +156,7 @@ export class Type {
         }
 
         if (type.kind == Type.Kind.Class) {
-            import "type" take TypeClass
-            return type$cast(TypeClass).name;
+            return type.symbol.name;
         }
 
         if (type.kind == Type.Kind.Tuple) {

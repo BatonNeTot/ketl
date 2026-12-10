@@ -3,6 +3,7 @@
 import "common" take StrHashMap
 import "type_base" take Type
 import "value" take Value
+import "symbol" take Symbol
 
 class Namespace {
     class Info {
@@ -21,28 +22,23 @@ class Namespace {
 
     class Node {
         value: Value;
-        key: str;
-        name: str;
+        symbol: Symbol;
         info: Info;
     }
 
     nodes: StrHashMap;
     parents: Namespace[];
-    name: str;
-    fullname: str;
+    symbol: Symbol;
 
-    export fn construct(name: str, parent: Namespace) => Namespace {
+    export fn construct(symbol: Symbol, parent: Namespace) => Namespace {
         self := Namespace();
         
         self.nodes = StrHashMap.construct();
         self.parents = Namespace[0];
-        self.name = name;
+        self.symbol = symbol;
 
         if (parent != null) {
             self.parents ..= parent;
-            self.fullname = parent.fullname .. "." .. name;
-        } else {
-            self.fullname = name;
         }
 
         return self;
@@ -56,41 +52,41 @@ class Namespace {
         return self.nodes.size == 0;
     }
 
-    export fn declare_var(self: Namespace, key: str, name: str, type: Type, exxport: bool, extern: bool) => Node {
+    export fn declare_var(self: Namespace, name: str, label: str, type: Type, exxport: bool, extern: bool) => Node {
         value := Value();
         value->set_type(type);
-        return self->put(key, name, value, Info.construct(exxport, extern), false);
+        return self->put(name, label, value, Info.construct(exxport, extern), false);
     }
 
-    export fn import_namespace(self: Namespace, key: str, name: str, namespace: Namespace, exxport: bool) => Node {
+    export fn import_namespace(self: Namespace, name: str, label: str, namespace: Namespace, exxport: bool) => Node {
         value := Value();
         value.value = namespace$cast(raw)$cast(u64);
         value.kind = Value.Kind.Namespace;
-        return self->put(key, name, value, Info.construct(exxport, false), false);
+        return self->put(name, label, value, Info.construct(exxport, false), false);
     }
 
-    export fn put(self: Namespace, key: str, name: str, value: Value, info: Namespace.Info, force: bool) => Node {
-        if (name == null || name == "") {
-            name = key;
+    export fn put(self: Namespace, name: str, label: str, value: Value, info: Namespace.Info, force: bool) => Node {
+        if (label == null || label == "") {
+            label = name;
             if (self.parents.size > 0) {
-                assert(self.name != "");
+                assert(self.symbol.label != "");
 
-                if (info.exxport) {
-                    // skip first dot
-                    name = self.fullname[1:] .. "." .. name;
-                } else {
-                    name = self.fullname .. "." .. name;
-                }
+                label = self.symbol.label .. "." .. label;
             }
         }
 
         new_node := Node();
         new_node.value = value;
-        new_node.name = name;
-        new_node.key = key;
+
+        symbol := Symbol();
+        symbol.module_name = self.symbol.module_name;
+        symbol.name = name;
+        symbol.label = label;
+
+        new_node.symbol = symbol;
         new_node.info = info;
 
-        bucket := self.nodes->get_or_insert(key, new_node);
+        bucket := self.nodes->get_or_insert(name, new_node);
         if (bucket.value != new_node) {
             if (!force) {
                 // TODO check const stuff

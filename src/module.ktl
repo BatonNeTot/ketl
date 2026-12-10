@@ -43,7 +43,13 @@ class Module {
 
         self.name = name;
 
-        self.namespace = Namespace.construct(name, global_namespace);
+        import "symbol" take Symbol
+        symbol := Symbol();
+        symbol.module_name = name;
+        symbol.name = name;
+        symbol.label = name;
+
+        self.namespace = Namespace.construct(symbol, global_namespace);
         self.compile_function_declarations = CompileFunctionDeclaration[0];
         self.const_blocks = HIR.ConstBlock[0];
 
@@ -273,7 +279,7 @@ class Module {
                 hir = compile_function_declaration.hir;
             } else {
                 node := compile_function_declaration.node;
-                local_namespace := Namespace.construct(node.name, compile_function_declaration.parent_namespace);
+                local_namespace := Namespace.construct(node.symbol, compile_function_declaration.parent_namespace);
                 
                 signature := node.value.type$cast(TypeFunction).signature;
                 return_type := signature.parameters[0];
@@ -328,7 +334,7 @@ class Module {
                 module.const_blocks ..= const_block;
             }
 
-            compile_function_declaration.assembly = module.assembly_builder->build(hir, compile_function_declaration.node.name, func_index, Compiler.instance.emit_debug_info,
+            compile_function_declaration.assembly = module.assembly_builder->build(hir, compile_function_declaration.node.symbol.label, func_index, Compiler.instance.emit_debug_info,
                 compile_function_declaration.node.value.type$cast(TypeFunction).signature.parameters[0]);
 
             i += 1;

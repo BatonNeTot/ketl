@@ -878,7 +878,7 @@ export class ASMX86 {
                 arg.type = Types.instance.type_raw;
                 arg.src_info = src_info;
 
-                arg.label = type->get_full_name();
+                arg.label = type.symbol.label;
 
                 return arg;
             }
@@ -965,14 +965,14 @@ export class ASMX86 {
 
             if (varr.kind == HIR.Var.Kind.Global) {
                 namespace_node := varr$cast(HIR.VarGlobal).node;
-                name := namespace_node.name;
+                label := namespace_node.symbol.label;
 
                 arg := AsmArgGlobal();
                 arg.kind = AsmArg.Kind.Global;
                 arg.type = orig_type;
                 arg.src_info = varr.src_info;
 
-                arg.label = name;
+                arg.label = label;
 
                 if (namespace_node.value.kind == Value.Kind.Type) {
                     arg.kind = AsmArg.Kind.GlobalAddress;
@@ -1041,17 +1041,17 @@ export class ASMX86 {
                 field_offset := var_field.offset;
                 assert(field_offset >= 0);
                 
-                class_name: str;
+                class_label: str;
                 if (object_type.kind == Type.Kind.Class) {
                     class_type := object_type$cast(TypeClass);
-                    class_name = class_type.namespace.fullname;
+                    class_label = class_type.namespace.symbol.label;
                 } else if (object_type.kind == Type.Kind.Array) {
-                    class_name = "__ketl_rt.ArrayHeader";
+                    class_label = "__ketl_rt.ArrayHeader";
                 } else {
                     assert(false);
                 }
 
-                field_fullname := class_name .. "." .. field_name;
+                field_fullname := class_label .. "." .. field_name;
 
                 arg := AsmArgRef();
                 arg.kind = AsmArg.Kind.Ref;
@@ -2114,7 +2114,7 @@ export class ASMX86 {
                 i += 1;
             }
 
-            //self->bake_offsets();
+            self->bake_offsets();
 
             asm_x86 := ASMX86();
 
@@ -2297,8 +2297,6 @@ export class ASMX86 {
         debug_line_section_label := ".Lline_table_start0";
 
         if (Compiler.instance.emit_debug_info) {
-            import "dwarf"
-
             print_data_directive: (dwarf.DataDirective, str) => u32;
             switch (Compiler.instance.target) {
                 case Target.X86_64_WINDOWS_CLANG => print_data_directive = print_data_directive_dwarf_windows;
@@ -2308,6 +2306,7 @@ export class ASMX86 {
 
             debug_info := dwarf.DebugInfo.construct(
                 5,
+                namespace.symbol.module_name,
                 filename,
                 ".Lstr_offsets_base0",
                 debug_line_section_label,
@@ -2317,6 +2316,8 @@ export class ASMX86 {
                 print_data_directive,
                 print_section
                 );
+
+            debug_info->add_types_namespace(namespace);
 
             function_frame_base: dwarf.Op[];
             switch (Compiler.instance.target) {
@@ -2411,16 +2412,16 @@ export class ASMX86 {
             return;
         }
         
-        variable_name := node.name;
+        variable_label := node.symbol.label;
 
         import "compiler" take Compiler
         if (Compiler.instance.target == Target.X86_64_SYSTEM_V_CLANG) {
-            io.println("    .type    " .. variable_name .. ",@object                    # @" .. variable_name);
-            io.println("    .section   .bss." .. variable_name .. ",\"awG\",@nobits," .. variable_name);
+            io.println("    .type    " .. variable_label .. ",@object                    # @" .. variable_label);
+            io.println("    .section   .bss." .. variable_label .. ",\"awG\",@nobits," .. variable_label);
         }
-        io.println("    .globl    " .. variable_name .. "                    # @" .. variable_name);
+        io.println("    .globl    " .. variable_label .. "                    # @" .. variable_label);
         io.println("    .p2align  " .. value.type.align$cast(str) .. ", 0x0");
-        io.println(variable_name .. ":");
+        io.println(variable_label .. ":");
         io.print("    .");
         print_directive_size(value.type->get_stack_size()$cast(Size));
         io.println("   0");
@@ -2453,16 +2454,16 @@ export class ASMX86 {
         }
         type_class := type$cast(TypeClass);
         
-        variable_name := node.name;
+        variable_label := node.symbol.label;
 
         import "compiler" take Compiler
         if (Compiler.instance.target == Target.X86_64_SYSTEM_V_CLANG) {
-            io.println("    .type	" .. variable_name .. ",@object                  # @" .. variable_name);
-            io.println("    .section   .rodata." .. variable_name .. ",\"aG\",@progbits," .. variable_name);
+            io.println("    .type	" .. variable_label .. ",@object                  # @" .. variable_label);
+            io.println("    .section   .rodata." .. variable_label .. ",\"aG\",@progbits," .. variable_label);
         }
-        io.println("    .globl    " .. variable_name .. "                    # @" .. variable_name);
+        io.println("    .globl    " .. variable_label .. "                    # @" .. variable_label);
         io.println("    .p2align  " .. Types.instance.type_raw.align$cast(str) .. ", 0x0");
-        io.println(variable_name .. ":");
+        io.println(variable_label .. ":");
 
         // TODO get types directly from fields with smth like 'typeof'
         // TODO good place for reflection
@@ -2514,6 +2515,36 @@ export class ASMX86 {
                 node := bucket.value$cast(Namespace.Node);
                 if (!node.info.imported) {
                     print_asm_read_only_data_variable(node);
+                }
+
+                bucket = bucket.next;
+            }
+        }
+    }
+
+    fn add_types_variable(debug_info: dwarf.DebugInfo, node: Namespace.Node) {
+        value := node.value;
+        if (!value->is_type()) {
+            return;
+        }
+
+        type := value.value$cast(raw)$cast(Type);
+        if (type.symbol != null) {
+            debug_info->construct_type_die(type);
+        }
+
+        if (type.kind == Type.Kind.Class) {
+            import "type" take TypeClass
+            debug_info->add_types_namespace(type$cast(TypeClass).namespace);
+        }
+    }
+
+    fn add_types_namespace(debug_info: dwarf.DebugInfo, namespace: Namespace) {
+        for (bucket := namespace.nodes.buckets) {
+            while (bucket != null) {
+                node := bucket.value$cast(Namespace.Node);
+                if (!node.info.imported) {
+                    debug_info->add_types_variable(node);
                 }
 
                 bucket = bucket.next;
@@ -2828,6 +2859,7 @@ export class ASMX86 {
 
         switch (instr.tag) {
             default => assert(false);
+            case Tag.COMMENT
             case Tag.LABEL
             case Tag.DIRECTIVE => {}
             case Tag.PUSH => ///////////////////////////////////////////// 
@@ -3215,7 +3247,8 @@ export class ASMX86 {
                         push_postfix(buffer, instr);
                     }
                 }
-            case Tag.SETE => ///////////////////////////////////////
+            case Tag.SETE
+            case Tag.SETZ => ///////////////////////////////////////
                 switch (instr.arg_type) {
                     default => assert(false);
                     case ArgType.M => {
@@ -3225,7 +3258,8 @@ export class ASMX86 {
                         push_postfix(buffer, instr);
                     }
                 }
-            case Tag.SETNE => ///////////////////////////////////////
+            case Tag.SETNE
+            case Tag.SETNZ => ///////////////////////////////////////
                 switch (instr.arg_type) {
                     default => assert(false);
                     case ArgType.M => {
@@ -3235,7 +3269,52 @@ export class ASMX86 {
                         push_postfix(buffer, instr);
                     }
                 }
-            case Tag.SETG => ///////////////////////////////////////
+            case Tag.SETA
+            case Tag.SETNBE => ///////////////////////////////////////
+                switch (instr.arg_type) {
+                    default => assert(false);
+                    case ArgType.M => {
+                        push_prefix(buffer, instr);
+                        buffer->write_u8(0x0f);
+                        buffer->write_u8(0x97);
+                        push_postfix(buffer, instr);
+                    }
+                }
+            case Tag.SETAE
+            case Tag.SETNB => ///////////////////////////////////////
+                switch (instr.arg_type) {
+                    default => assert(false);
+                    case ArgType.M => {
+                        push_prefix(buffer, instr);
+                        buffer->write_u8(0x0f);
+                        buffer->write_u8(0x93);
+                        push_postfix(buffer, instr);
+                    }
+                }
+            case Tag.SETB
+            case Tag.SETNAE => ///////////////////////////////////////
+                switch (instr.arg_type) {
+                    default => assert(false);
+                    case ArgType.M => {
+                        push_prefix(buffer, instr);
+                        buffer->write_u8(0x0f);
+                        buffer->write_u8(0x92);
+                        push_postfix(buffer, instr);
+                    }
+                }
+            case Tag.SETBE
+            case Tag.SETNA => ///////////////////////////////////////
+                switch (instr.arg_type) {
+                    default => assert(false);
+                    case ArgType.M => {
+                        push_prefix(buffer, instr);
+                        buffer->write_u8(0x0f);
+                        buffer->write_u8(0x96);
+                        push_postfix(buffer, instr);
+                    }
+                }
+            case Tag.SETG
+            case Tag.SETNLE => ///////////////////////////////////////
                 switch (instr.arg_type) {
                     default => assert(false);
                     case ArgType.M => {
@@ -3245,7 +3324,8 @@ export class ASMX86 {
                         push_postfix(buffer, instr);
                     }
                 }
-            case Tag.SETGE => ///////////////////////////////////////
+            case Tag.SETGE
+            case Tag.SETNL => ///////////////////////////////////////
                 switch (instr.arg_type) {
                     default => assert(false);
                     case ArgType.M => {
@@ -3255,7 +3335,8 @@ export class ASMX86 {
                         push_postfix(buffer, instr);
                     }
                 }
-            case Tag.SETL => ///////////////////////////////////////
+            case Tag.SETL
+            case Tag.SETNGE => ///////////////////////////////////////
                 switch (instr.arg_type) {
                     default => assert(false);
                     case ArgType.M => {
@@ -3265,7 +3346,8 @@ export class ASMX86 {
                         push_postfix(buffer, instr);
                     }
                 }
-            case Tag.SETLE => ///////////////////////////////////////
+            case Tag.SETLE
+            case Tag.SETNG => ///////////////////////////////////////
                 switch (instr.arg_type) {
                     default => assert(false);
                     case ArgType.M => {
@@ -3316,6 +3398,21 @@ export class ASMX86 {
                         buffer->write_u8(0xc3);
                 }
         }
+    }
+
+    export fn compile(assembly: Assembly) => u8[] {
+        self := assembly$cast(ASMX86);
+
+        buffer := BinaryBuffer.construct();
+
+        i: u64;
+        while (i < self.instrs.size) {
+            buffer->push_opcode(self.instrs, i);
+
+            i += 1;
+        }
+
+        return buffer.array;
     }
 
 }

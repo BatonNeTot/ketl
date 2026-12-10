@@ -330,6 +330,7 @@ class HIRBuilder {
                     arg_type = Types.instance.type_u64;
                 }
                 return self->push_call(self->push_arbitrary_global_var(
+                    "__ketl_rt",
                     func_name, 
                     Types.instance->get_function_type(Type[2]{
                         Types.instance->get_str_type(),
@@ -350,6 +351,7 @@ class HIRBuilder {
             }
             
             return self->push_call(self->push_arbitrary_global_var(
+                "__ketl_rt",
                 "__ketl_rt.str2cstr", 
                 Types.instance->get_function_type(Type[2]{
                     Types.instance->get_cstr_type(),
@@ -369,6 +371,7 @@ class HIRBuilder {
             }
             
             return self->push_call(self->push_arbitrary_global_var(
+                "__ketl_rt",
                 "__ketl_rt.str2uint", 
                 Types.instance->get_function_type(Type[2]{
                     Types.instance.type_u64,
@@ -1243,7 +1246,7 @@ class HIRBuilder {
     fn push_class_namespace_access(self: HIRBuilder, type: TypeClass, id: str, src_info: HIR.SrcInfo, forced: bool) => HIR.VarId {
         var_id := self->get_namespace_var(type.namespace, id, src_info, forced);
         if (self->is_undef(var_id) && forced) {
-            self->error(src_info.source_offset, src_info.length, "Undeclared property '" .. id .. "' from class '" .. type.name .. "'.");
+            self->error(src_info.source_offset, src_info.length, "Undeclared property '" .. id .. "' from class '" .. type.symbol.name .. "'.");
         }
         return var_id;
     }
@@ -1264,10 +1267,15 @@ class HIRBuilder {
         return field_var_id;
     }
 
-    fn push_arbitrary_global_var(self: HIRBuilder, name: str, type: Type, src_info: HIR.SrcInfo) => HIR.VarId {
+    fn push_arbitrary_global_var(self: HIRBuilder, module_name: str, name: str, type: Type, src_info: HIR.SrcInfo) => HIR.VarId {
         node := Namespace.Node();
-        node.key = name;
-        node.name = name;
+
+        import "symbol" take Symbol
+        symbol := Symbol();
+        symbol.module_name = module_name;
+        symbol.name = name;
+        symbol.label = name;
+        node.symbol = symbol;
 
         value := Value();
         value->set_type(type);
@@ -1320,7 +1328,7 @@ class HIRBuilder {
 
             var_id := self->get_namespace_var(type_enum.namespace, field_name, src_info, forced);
             if (self->is_undef(var_id) && forced) {
-                self->error(src_info.source_offset, src_info.length, "Undeclared property '" .. field_name .. "' from enum '" .. type_enum.name .. "'.");
+                self->error(src_info.source_offset, src_info.length, "Undeclared property '" .. field_name .. "' from enum '" .. type_enum.symbol.name .. "'.");
             }
             return var_id;
         }
@@ -1337,6 +1345,7 @@ class HIRBuilder {
                     src_info);
             } else if (field_name == "clear") {
                 return self->push_arbitrary_global_var(
+                    "__ketl_rt",
                     "__ketl_rt.array_clear", 
                     Types.instance->get_function_type(Type[2]{
                         Types.instance.type_void,
@@ -1345,6 +1354,7 @@ class HIRBuilder {
                     src_info);
             } else if (field_name == "pop") {
                 return self->push_arbitrary_global_var(
+                    "__ketl_rt",
                     "__ketl_rt.array_pop", 
                     Types.instance->get_function_type(Type[2]{
                         Types.instance.type_void,
@@ -1409,11 +1419,11 @@ class HIRBuilder {
                 //    self->error(src_info.source_offset, src_info.length, "Variable redefinition.");
                 //    self->error(orig_src_info.source_offset, orig_src_info.length, "Was defined first here.");
                 //} else {
-                    self->error(src_info.source_offset, src_info.length, "Variable redefinition. First definition is unknown (fullname " .. node.name .. ").");
+                    self->error(src_info.source_offset, src_info.length, "Variable redefinition. First definition is unknown (fullname " .. node.symbol.label .. ").");
                 //}
                 return null;
             }
-            return node.key;
+            return node.symbol.name;
         } else if (varr.kind != HIR.Var.Kind.Common) {
             self->error(src_info.source_offset, src_info.length, "Must use plain id to declare a variable.");
             return null;
@@ -1493,7 +1503,7 @@ class HIRBuilder {
             old_decl = self.decls[old_decl_id];
             key = old_decl.name;
         } else if (varr.kind == HIR.Var.Kind.Global) {
-            key = varr$cast(HIR.VarGlobal).node.key;
+            key = varr$cast(HIR.VarGlobal).node.symbol.name;
         } else {
             assert(false);
         }
@@ -1659,17 +1669,17 @@ class HIRBuilder {
         return var_id;
     }
 
-    export fn declare_global_var(self: HIRBuilder, namespace: Namespace, key: str, name: str, type: Type, src_info: HIR.SrcInfo, exxport: bool) => HIR.VarId {
-        bucket := self->find_decl_bucket(key);
+    export fn declare_global_var(self: HIRBuilder, namespace: Namespace, name: str, label: str, type: Type, src_info: HIR.SrcInfo, exxport: bool) => HIR.VarId {
+        bucket := self->find_decl_bucket(name);
 
         // if got not null, we found existing decl
-        if (self->find_decl_bucket(key) != null) {
+        if (self->find_decl_bucket(name) != null) {
             self->error(src_info.source_offset, src_info.length, "Overriding existing variable.");
             return self->push_empty_error_var(src_info);
         }
 
         // TODO Namespace.declare_var still can crash
-        namespace_node := namespace->declare_var(key, name, type, exxport, self.extern);
+        namespace_node := namespace->declare_var(name, label, type, exxport, self.extern);
         self.extern = false;
         if (namespace_node == null) {
             self->error(src_info.source_offset, src_info.length, "Overriding existing variable.");
@@ -1679,15 +1689,15 @@ class HIRBuilder {
         return self->push_node_var(namespace_node, src_info);
     }
 
-    export fn declare_global_node(self: HIRBuilder, namespace: Namespace, key: str, name: str, type: Type, src_info: HIR.SrcInfo, exxport: bool) => Namespace.Node {
-        bucket := self->find_decl_bucket(key);
+    export fn declare_global_node(self: HIRBuilder, namespace: Namespace, name: str, label: str, type: Type, src_info: HIR.SrcInfo, exxport: bool) => Namespace.Node {
+        bucket := self->find_decl_bucket(name);
 
         // if got not null, we found existing decl
-        if (self->find_decl_bucket(key) != null) {
+        if (self->find_decl_bucket(name) != null) {
             return null;
         }
 
-        namespace_node := namespace->declare_var(key, name, type, exxport, self.extern);
+        namespace_node := namespace->declare_var(name, label, type, exxport, self.extern);
         self.extern = false;
 
         return namespace_node;

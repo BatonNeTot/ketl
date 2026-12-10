@@ -458,7 +458,7 @@ export class HIR {
                 decl := hir.decls[decl_id];
                 io.print(decl.name);
             }
-            case HIR.Var.Kind.Global => io.print(varr$cast(HIR.VarGlobal).node.name$cast(str));
+            case HIR.Var.Kind.Global => io.print(varr$cast(HIR.VarGlobal).node.symbol.label$cast(str));
             case HIR.Var.Kind.Literal => io.print(varr$cast(HIR.VarLiteral).value$cast(str));
             case HIR.Var.Kind.Cast => {
                 var_cast := varr$cast(HIR.VarCast);
@@ -636,7 +636,7 @@ export class HIR {
                 hir_info := instr$cast(HIR.New);
                 hir->print_var(hir_info.output);
                 io.print(" = ");
-                io.print(hir_info.type->get_full_name());
+                io.print(hir_info.type.symbol.label);
                 io.print("(");
                 for (arg := hir_info.args) {
                     hir->print_var(arg);
@@ -648,7 +648,7 @@ export class HIR {
                 hir_info := instr$cast(HIR.NewArray);
                 hir->print_var(hir_info.output);
                 io.print(" = ");
-                io.print(hir_info.type->get_full_name());
+                io.print(hir_info.type.symbol.label);
                 io.print("[");
                 hir->print_var(hir_info.size);
                 io.print("]");

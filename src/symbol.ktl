@@ -1,0 +1,7 @@
+//🫖ketl
+
+class Symbol {
+    module_name: str;
+    name: str;
+    label: str;
+}

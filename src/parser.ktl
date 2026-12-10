@@ -781,7 +781,7 @@ class Parser {
 
                 var_id := context.hir_builder->get_namespace_var(type_enum.namespace, id, src_info, true);
                 if (context.hir_builder->is_undef(var_id)) {
-                    context->error(src_info.source_offset, src_info.length, "Undeclared property '" .. id .. "' from enum '" .. type_enum.name .. "'.");
+                    context->error(src_info.source_offset, src_info.length, "Undeclared property '" .. id .. "' from enum '" .. type_enum.symbol.name .. "'.");
                 }
                 return var_id;
             }
@@ -794,7 +794,7 @@ class Parser {
         if (object_as_namespace != null) {
             var_id := context.hir_builder->get_namespace_var(object_as_namespace, id, src_info, true);
             if (context.hir_builder->is_undef(var_id)) {
-                context->error(src_info.source_offset, src_info.length, "Undeclared entity '" .. id .. "' from namespace '" .. object_as_namespace.name .. "'.");
+                context->error(src_info.source_offset, src_info.length, "Undeclared entity '" .. id .. "' from namespace '" .. object_as_namespace.symbol.name .. "'.");
                 return context.hir_builder->push_empty_error_var(src_info);
             }
             return var_id;
@@ -1347,7 +1347,7 @@ class Parser {
             return StatementInfo.construct(StatementInfo.ReturnInfo.Undefined, StatementInfo.BlockStatus.Undefined);
         }
 
-        target_namespace_node.name = source_namespace_node.name;
+        target_namespace_node.symbol = source_namespace_node.symbol;
         target_namespace_node.value = source_namespace_node.value->copy();
         target_namespace_node.info.imported = true;
         //target_namespace_node.info.exxport = source_namespace_node.info.exxport;
@@ -1415,7 +1415,7 @@ class Parser {
                 assert(expr_var.kind == HIR.Var.Kind.Literal);
                 expr_type := expr_var->get_type_forced();
                 assert(expr_type.kind == Type.Kind.Enum);
-                assert(expr_type$cast(TypeEnum).namespace.fullname == ".platform.Target");
+                assert(expr_type$cast(TypeEnum).namespace.symbol.label == "platform.Target");
 
                 if (!has_true_condition && (has_true_condition = expr_var$cast(HIR.VarLiteral).value$cast(Target) == Compiler.instance.target)) {
                     statement_info = context->parse_statement();
@@ -1521,7 +1521,7 @@ class Parser {
 
         if (context.next_symbol_entry) {
             context.next_symbol_entry = false;
-            context.hir_builder.entry = namespace_node.key;
+            context.hir_builder.entry = namespace_node.symbol.name;
             context.hir_builder.entry_info = src_info;
         }
 
@@ -1679,9 +1679,9 @@ class Parser {
         }
 
         name := context->token_str(id_token);
-        class_type := TypeClass.construct(name, context.hir_builder.namespace, context.hir_builder.exxport);
-        class_namespace := class_type.namespace;
         namespace_node := context.hir_builder->declare_global_node(context.hir_builder.namespace, name, null, null, HIR.SrcInfo.from_token(context.source_info.filename, id_token), context.hir_builder.exxport);
+        class_type := TypeClass.construct(namespace_node.symbol, context.hir_builder.namespace);
+        class_namespace := class_type.namespace;
         namespace_node.value.kind = Value.Kind.Type;
         namespace_node.value.value = class_type$cast(raw)$cast(u64);
 
@@ -1799,8 +1799,8 @@ class Parser {
         }
 
         name := context->token_str(id_token);
-        enum_type := TypeEnum.construct(name, context.hir_builder.namespace, parent_primitive, enum_constants);
         namespace_node := context.hir_builder->declare_global_node(context.hir_builder.namespace, name, null, null, src_info, context.hir_builder.exxport);
+        enum_type := TypeEnum.construct(namespace_node.symbol, context.hir_builder.namespace, parent_primitive, enum_constants);
         if (namespace_node != null) {
             namespace_node.value.kind = Value.Kind.Type;
             namespace_node.value.value = enum_type$cast(raw)$cast(u64);

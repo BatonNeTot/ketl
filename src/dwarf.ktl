@@ -546,6 +546,7 @@ fn print_str_data(value: str, comment: str, form: Form, print_data_directive: (D
         case Form.strx1 => size += print_data_directive(DataDirective.Bit8, value .. "                               # " .. comment);
         case Form.strx2 => size += print_data_directive(DataDirective.Bit16, value .. "                               # " .. comment);
         case Form.ref_udata => assert(false);
+        case Form.ref_addr => print_data_directive(DataDirective.Bit32, value .. " - .debug_info                               # " .. comment);
         default => assert(false);
     }
     return size;
@@ -857,6 +858,7 @@ export class DIE {
     tag: Tag;
     last_child: bool;
     data_offset: u32;
+    label: str;
     abbr_index: u64;
     attrs: AttrPair[];
     children: DIE[];
@@ -918,12 +920,16 @@ class AttrRef {
     fn construct(die: DIE, size: u64) => AttrRef {
         self := AttrRef();
         self.print = print;
-        switch (size) {
-            case 1 => self.form = Form.ref1;
-            case 2 => self.form = Form.ref2;
-            case 4 => self.form = Form.ref4;
-            case 8 => self.form = Form.ref8;
-            default => self.form = Form.ref_udata;
+        if (die.tag == 0) {
+            self.form = Form.ref_addr;
+        } else {
+            switch (size) {
+                case 1 => self.form = Form.ref1;
+                case 2 => self.form = Form.ref2;
+                case 4 => self.form = Form.ref4;
+                case 8 => self.form = Form.ref8;
+                default => self.form = Form.ref_udata;
+            }
         }
         self.die = die;
         return self;
@@ -931,7 +937,11 @@ class AttrRef {
 
     fn print(attr: AttrValue, tag: Attr, print_data_directive: (DataDirective, str) => u32) => u32 {
         self := attr$cast(AttrRef);
-        return print_data(self.die.data_offset, "DW_AT_" .. tag->to_str(), self.form, print_data_directive);
+        if (self.form == Form.ref_addr) {
+            return print_str_data(self.die.label, "DW_AT_" .. tag->to_str(), self.form, print_data_directive);
+        } else {
+            return print_data(self.die.data_offset, "DW_AT_" .. tag->to_str(), self.form, print_data_directive);
+        }
     }
 }
 
@@ -945,6 +955,7 @@ export class Variable {
 export class DebugInfo {
     version: u8;
     abbr_section_offset: str;
+    module_name: str;
 
     dies: DIE[];
     dies_indices: IntHashMap;
@@ -974,6 +985,7 @@ export class DebugInfo {
 
     fn construct(
         version: u8,
+        module_name: str,
         compile_unit_name: str, 
         str_offsets_base: str, 
         stmt_list: str, 
@@ -986,6 +998,8 @@ export class DebugInfo {
 
         self.version = version;
         assert(version == 5);
+
+        self.module_name = module_name;
 
         self.dies = DIE[0];
         self.dies_indices = IntHashMap.construct();
@@ -1052,6 +1066,13 @@ export class DebugInfo {
         info_offset += self.print_data_directive(DataDirective.Address, ".debug_abbrev           # Offset Into Abbrev. Section");
         
         for (die := self.dies) {
+            /*
+            // TODO fix Form.ref_addr
+            if (die.label != null) {
+                io.println("    .globl    " .. die.label .. "                    # @" .. die.label);
+                io.println(die.label .. ":");
+            }
+            */
             die.data_offset = info_offset;
             info_offset += self.print_data_directive(DataDirective.Bit8, die.abbr_index$cast(str) .. "                               # Abbrev [" .. die.abbr_index$cast(str) .. "], DW_TAG_" .. die.tag->to_str() .. " " .. info_offset$cast(str) .. " byte(s) offset");
 
@@ -1255,7 +1276,7 @@ export class DebugInfo {
         return self.array_base_die;
     }
 
-    export fn construct_pointer_type_die_dont_add(self: DebugInfo, wrapped_die: DIE, name: str) => DIE {
+    fn construct_pointer_type_die_dont_add(self: DebugInfo, wrapped_die: DIE, name: str) => DIE {
         die := DIE();
 
         die.tag = DIE.Tag.pointer_type;
@@ -1276,6 +1297,18 @@ export class DebugInfo {
         if (bucket.value != null) {
             return bucket.value$cast(DIE);
         }
+
+        /*
+        // TODO fix Form.ref_addr
+        if (type.symbol != null && type.symbol.module_name != null && type.symbol.module_name != self.module_name) {
+            die := DIE();
+            bucket.value = die;
+
+            die.label = type.symbol.label .. "..dwarf_die";
+
+            return die;
+        }
+        */
 
         if (type.kind == Type.Kind.Primitive) {
             import "type" take TypePrimitive
@@ -1333,15 +1366,15 @@ export class DebugInfo {
             bucket.value = die;
 
             die.tag = DIE.Tag.enumeration_type;
+            die.label = type_enum.symbol.label .. "..dwarf_die";
             die.attrs = AttrPair[4]{
-                AttrPair.construct(Attr.name, AttrStr.construct(type_enum.name)),
+                AttrPair.construct(Attr.name, AttrStr.construct(type_enum.symbol.label)),
                 AttrPair.construct(Attr.type, AttrRef.construct(parent_type_die, 4)),
                 AttrPair.construct(Attr.byte_size, AttrData.construct(type_enum.size, 1)),
                 AttrPair.construct(Attr.enum_class, AttrValue.construct_empty(Form.flag_present)),
             };
 
             die.children = DIE[0];
-            //*
             for (constant := type_enum.constants) {
                 constant_die := DIE();
 
@@ -1352,7 +1385,7 @@ export class DebugInfo {
                 };
 
                 die.children ..= constant_die;
-            } //*/
+            }
 
             self->add_die(die);
             return die;
@@ -1370,13 +1403,14 @@ export class DebugInfo {
             value_type_die := self->construct_type_die(type_array.value);
 
             die := DIE();
-            bucket.value = self->construct_pointer_type_die_dont_add(die, null);
 
             import "compiler" take Compiler
             switch (Compiler.instance.target) {
                 case Target.X86_64_WINDOWS_CLANG
                 case Target.X86_64_SYSTEM_V_CLANG => {
                     die.tag = DIE.Tag.structure_type;
+                    bucket.value = self->construct_pointer_type_die_dont_add(die, null);
+
                     die.attrs = AttrPair[2]{
                         AttrPair.construct(DIE.Attr.name, AttrStr.construct(type_array->get_name())),
                         AttrPair.construct(DIE.Attr.byte_size, AttrData.construct(32, 1)),  // ArrayHeader$size
@@ -1456,6 +1490,8 @@ export class DebugInfo {
                     };
 
                     die.tag = DIE.Tag.array_type;
+                    bucket.value = self->construct_pointer_type_die_dont_add(die, null);
+
                     die.attrs = AttrPair[3]{
                         AttrPair.construct(Attr.type, AttrRef.construct(value_type_die, 4)),
                         AttrPair.construct(Attr.byte_size, AttrData.construct(32, 1)), // ArrayHeader$size
@@ -1485,11 +1521,12 @@ export class DebugInfo {
             type_class := type$cast(TypeClass);
 
             die := DIE();
-            bucket.value = self->construct_pointer_type_die_dont_add(die, type_class.name);
-
             die.tag = DIE.Tag.structure_type;
+            bucket.value = self->construct_pointer_type_die_dont_add(die, type_class.symbol.label);
+
+            die.label = type_class.symbol.label .. "..dwarf_die";
             die.attrs = AttrPair[2]{
-                AttrPair.construct(DIE.Attr.name, AttrStr.construct(type_class.name)),
+                AttrPair.construct(DIE.Attr.name, AttrStr.construct(type_class.symbol.label)),
                 AttrPair.construct(DIE.Attr.byte_size, AttrData.construct(type_class.size, 1)),
             };
 

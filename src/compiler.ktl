@@ -37,7 +37,12 @@ class Compiler {
 
     fn init_global_namespace(self: Compiler) {
         if (self.global_namespace == null) {
-            self.global_namespace = Namespace.construct("", null);
+            import "symbol" take Symbol
+            global_symbol := Symbol();
+            global_symbol.name = "";
+            global_symbol.label = "";
+            
+            self.global_namespace = Namespace.construct(global_symbol, null);
 
             import "type_base" take Type
             node := self.global_namespace->declare_var("assert", "__ketl_rt.assert", Types.instance->get_function_type(

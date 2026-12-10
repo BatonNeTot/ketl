@@ -5,6 +5,7 @@ import "type_base" take Type
 import "value" take Value
 import "namespace" take Namespace
 import "namespace" take NamespaceContext
+import "symbol" take Symbol
 
 export class TypePrimitive {
     extend Type;
@@ -51,25 +52,22 @@ export class TypeEnum {
     }
 
     extend Type;
-    name: str;
     parent: TypePrimitive;
     constants: Pair[];
     namespace: Namespace;
 
-    export fn construct(name: str, parent_namespace: Namespace, parent: TypePrimitive, constants: Pair[]) => TypeEnum {
+    export fn construct(symbol: Symbol, parent_namespace: Namespace, parent: TypePrimitive, constants: Pair[]) => TypeEnum {
         type := TypeEnum();
 
         type.kind = Type.Kind.Enum;
         type.align = parent.align;
         type.size = parent.size;
+        type.symbol = symbol;
 
-        type.name = name;
         type.parent = parent;
         type.constants = constants;
 
-        type.namespace = Namespace.construct(name, parent_namespace);
-
-        
+        type.namespace = Namespace.construct(symbol, parent_namespace);
         
         return type;
     }
@@ -123,27 +121,18 @@ export class TypeClass {
     }
 
     extend Type;
-    name: str;
-    fullname: str;
     fields: Field[];
     namespace: Namespace;
     context_namespaces: Namespace[];
     context: NamespaceContext;
 
-    export fn construct(name: str, parent_namespace: Namespace, exxport: bool) => TypeClass {
+    export fn construct(symbol: Symbol, parent_namespace: Namespace) => TypeClass {
         self := TypeClass();
 
         self.kind = Type.Kind.Class;
+        self.symbol = symbol;
 
-        self.name = name;
-        self.namespace = Namespace.construct(name, parent_namespace);
-
-        if (exxport) {
-            // skip first dot
-            self.fullname = self.namespace.fullname[1:];
-        } else {
-            self.fullname = self.namespace.fullname;
-        }
+        self.namespace = Namespace.construct(symbol, parent_namespace);
 
         return self;
     }
@@ -291,10 +280,6 @@ export class TypeClass {
         }
 
         return (-1)$cast(i32);
-    }
-
-    export fn get_full_name(self: TypeClass) => str {
-        return self.fullname;
     }
 
     export fn find(self: TypeClass, key: str) => Namespace.Node {

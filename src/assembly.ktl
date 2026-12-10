@@ -50,4 +50,18 @@ export class Assembly {
         }
     }
 
+    export fn compile(assembly: Assembly) => u8[] {
+        import "compiler" take Compiler
+        switch (Compiler.instance.target) {
+            case Target.X86_64_WINDOWS_CLANG
+            case Target.X86_64_SYSTEM_V_CLANG => {
+                import "asm_x86"
+                return asm_x86.ASMX86.compile(assembly);
+            }
+            default => assert(false);
+        }
+
+        return null;
+    }
+
 }
