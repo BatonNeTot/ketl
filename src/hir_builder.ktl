@@ -589,6 +589,8 @@ class HIRBuilder {
         res_equal_block := first_block + 5;
         after_block := first_block + 6;
 
+        // TODO add null check
+
         lhs_size_id := self->push_field_access_forced(lhs_id, "size", src_info);
         rhs_size_id := self->push_field_access_forced(rhs_id, "size", src_info);
 

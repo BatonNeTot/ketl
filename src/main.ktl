@@ -22,6 +22,7 @@ class ArgsParser {
     op: Operation;
     state: State;
     print_hir: bool;
+    create_shared_lib: bool;
 
     execution_script: str;
     
@@ -87,6 +88,10 @@ fn main(args: str[]) => i64 {
                     }
                     case 'H' => {
                         parser.print_hir = true;
+                        continue;
+                    }
+                    case 'A' => {
+                        parser.create_shared_lib = true;
                         continue;
                     }
                 }
@@ -223,6 +228,10 @@ fn compile_asm_file(path: str, output_path: str) => bool {
     
     if (parser.print_hir) {
         module->print_hir();
+    }
+
+    if (parser.create_shared_lib) {
+        module->create_shared_lib();
     }
 
     return true;

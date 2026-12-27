@@ -5,3 +5,8 @@ class Symbol {
     name: str;
     label: str;
 }
+
+class SymbolOffset {
+    symbol: Symbol;
+    offset: u64;
+}

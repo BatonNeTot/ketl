@@ -96,6 +96,61 @@ class Module {
             module.namespace, module.const_blocks);
     }
 
+    export fn create_shared_lib(module: Module) {
+        import "shared_lib"
+
+        export_header := shared_lib.ExportHeader();
+        export_header.filename = module.name;
+
+        export_init := shared_lib.ExportInfo();
+        export_init.name = module.name .. "..init";
+        export_init.binary = Assembly.compile(module.init_assembly);
+
+        export_header.infos = shared_lib.ExportInfo[1] {
+            export_init
+        };
+        
+        for (compile_func_decl := module.compile_function_declarations) {
+            if (compile_func_decl.assembly != null) {
+                export_info := shared_lib.ExportInfo();
+                export_info.name = compile_func_decl.assembly.func_name;
+                export_info.binary = Assembly.compile(compile_func_decl.assembly);
+
+                export_header.infos ..= export_info;
+            }
+        }
+
+        imports := shared_lib.ImportHeader[0];
+        imports_filename := StrHashMap.construct();
+
+        for (export_info := export_header.infos) {
+            for (symbol_offset := export_info.binary.symbol_offsets) {
+                if (module.name != symbol_offset.symbol.module_name) {
+                    immport_node := imports_filename->get_or_insert(symbol_offset.symbol.module_name, null);
+                    if (immport_node.value == null) {
+                        immport := shared_lib.ImportHeader();
+                        immport_node.value = immport;
+
+                        immport.filename = symbol_offset.symbol.module_name;
+                        immport.imports = shared_lib.ImportInfo[0];
+
+                        imports ..= immport;
+                    }
+
+                    import_infos := immport_node.value$cast(shared_lib.ImportHeader).imports;
+
+                    import_info := shared_lib.ImportInfo();
+                    import_info.name = symbol_offset.symbol.label;
+
+                    import_infos ..= import_info;
+                }
+            }
+        }
+
+        import "compiler" take Compiler
+        shared_lib.flush_library(Compiler.instance.target, export_header, imports);
+    }
+
     fn find_module_file(module_filename: str, folder_path: str) => File {
         import "compiler" take Compiler
         file: File;
@@ -193,7 +248,7 @@ class Module {
             module.const_blocks ..= const_block;
         }
 
-        module.assembly_builder = Assembly.get_builder(lexer->construct_source_info());
+        module.assembly_builder = Assembly.get_builder(module.name, lexer->construct_source_info());
 
         module.init_assembly = module.assembly_builder->build(hir, module.name .. "..init", func_index, Compiler.instance.emit_debug_info, Types.instance.type_void);
 

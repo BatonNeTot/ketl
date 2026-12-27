@@ -2,6 +2,7 @@
 
 export class BinaryBuffer {
     array: u8[];
+    offset: u64;
 
     export fn construct() => BinaryBuffer {
         obj := BinaryBuffer();
@@ -73,7 +74,8 @@ export class File {
     }
 
     export fn close(file: File) {
-        file->flush();
+        // TODO fix
+        //file->flush();
         fclose(file.cfile);
         file.cfile = null;
     }

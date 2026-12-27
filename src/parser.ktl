@@ -435,12 +435,7 @@ class Parser {
         return error_var();
     } 
 
-    fn parse_integer(context: Context) => HIR.VarId {
-        if (context.hir_builder == null) return (-1)$cast(HIR.VarId);
-        token := context->current_token(1);
-        src_info := HIR.SrcInfo.from_token(context.source_info.filename, token);
-        string := context->token_str(token);
-
+    fn parse_integer_string(context: Context, string: str, src_info: HIR.SrcInfo) => u64 {
         radix := 10$cast(u64);
         accum: u64;
 
@@ -491,7 +486,16 @@ class Parser {
             }
         }
 
-        return context.hir_builder->push_literal_number(accum, src_info);
+        return accum;
+    }
+
+    fn parse_integer(context: Context) => HIR.VarId {
+        if (context.hir_builder == null) return (-1)$cast(HIR.VarId);
+        token := context->current_token(1);
+        src_info := HIR.SrcInfo.from_token(context.source_info.filename, token);
+        string := context->token_str(token);
+
+        return context.hir_builder->push_literal_number(context->parse_integer_string(string, src_info), src_info);
     }
 
     fn parse_string(context: Context) => HIR.VarId {
@@ -1753,7 +1757,7 @@ class Parser {
             if (context->token_match(Token.Type.ASSIGN)) {
                 constant_token := context->current_token(0);
                 if (context->token_match(Token.Type.LITERAL_INTEGER)) {
-                    current_value.value = context->token_str(constant_token)$cast(u64);
+                    current_value.value = context->parse_integer_string(context->token_str(constant_token), HIR.SrcInfo.from_token(context.source_info.filename, constant_token));
                 } else if (context->token_match(Token.Type.ID)) {
                     other_constant_name := context->token_str(constant_token);
 

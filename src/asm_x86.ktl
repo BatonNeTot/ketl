@@ -22,6 +22,9 @@ import "namespace" take Namespace
 import "platform" take Target
 import "assembly" take Assembly
 
+import "symbol" take Symbol
+import "symbol" take SymbolOffset
+
 import "dwarf"
 
 export class ASMX86 {
@@ -334,14 +337,99 @@ export class ASMX86 {
         }
     }
 
+        class AsmArg {
+            enum Kind: u8 {
+                Literal,
+                Global,
+                GlobalAddress,
+                OnStack,
+                Ref,
+            }
+            kind: Kind;
+            type: Type;
+            src_info: HIR.SrcInfo;
+
+            fn construct_literal(type: Type, value: u64, src_info: HIR.SrcInfo) => AsmArg {
+                arg := AsmArgLiteral();
+                arg.kind = AsmArg.Kind.Literal;
+                arg.type = type;
+                arg.src_info = src_info;
+
+                arg.value = value;
+
+                return arg;
+            }
+
+            fn construct_type(type: Type, src_info: HIR.SrcInfo) => AsmArg {
+                arg := AsmArgGlobal();
+                arg.kind = AsmArg.Kind.GlobalAddress;
+                arg.type = Types.instance.type_raw;
+                arg.src_info = src_info;
+
+                arg.label = type.symbol.label;
+                arg.label_lib = type.symbol.module_name;
+
+                return arg;
+            }
+
+            fn construct_constant(constant: HIR.Const, src_info: HIR.SrcInfo) => AsmArg {
+                if (constant == null) {
+                    return construct_literal(Types.instance.type_raw, 0,  src_info);
+                } else {
+                    arg := AsmArgGlobal();
+                    arg.kind = AsmArg.Kind.GlobalAddress;
+                    arg.type = Types.instance.type_raw;
+                    arg.src_info = src_info;
+
+                    arg.label = constant.name;
+
+                    return arg;
+                }
+            }
+
+            fn construct_constant_size(constant: HIR.Const, src_info: HIR.SrcInfo) => AsmArg {
+                if (constant == null) {
+                    return construct_literal(Types.instance.type_u64, 0, src_info);
+                } else {
+                    return construct_literal(Types.instance.type_u64, constant.mem_size, src_info);
+                }
+            }
+        }
+
+        class AsmArgLiteral {
+            extend AsmArg;
+            value: u64;
+        }
+
+        class AsmArgGlobal {
+            extend AsmArg;
+            label: str;
+            label_lib: str;
+        }
+
+        class AsmArgOnStack {
+            extend AsmArg;
+            name: str;
+            stack: i64;
+            stack_reg: Reg;
+        }
+
+        class AsmArgRef {
+            extend AsmArg;
+            parent: AsmArg;
+            name: str;
+            offset: i64;
+        }
+
     export class ModRM {
-        indir: bool;
-        label: bool;
+        is_indir: bool;
+        is_label: bool;
         base: Reg;
         index: Reg;
         scale_power: u8;
         disp: i32;
-        literal: str;
+        label: str;
+        label_lib: str;
 
         fn construct_empty() => ModRM {
             self := ModRM();
@@ -352,13 +440,14 @@ export class ASMX86 {
             return self;
         }
 
-        fn construct_literal(literal: str) => ModRM {
+        fn construct_label(label: str, label_lib: str) => ModRM {
             self := ModRM();
 
-            self.label = true;
+            self.is_label = true;
             self.base = Reg.None;
             self.index = Reg.None;
-            self.literal = literal;
+            self.label = label;
+            self.label_lib = label_lib;
 
             return self;
         }
@@ -375,7 +464,7 @@ export class ASMX86 {
         fn construct_indir_base_disp(base: Reg, disp: i32) => ModRM {
             self := ModRM();
 
-            self.indir = true;
+            self.is_indir = true;
             self.base = base;
             self.index = Reg.None;
             self.disp = disp;
@@ -386,24 +475,25 @@ export class ASMX86 {
         fn construct_indir_base_label(base: Reg, label: str, disp: i32) => ModRM {
             self := ModRM();
 
-            self.indir = true;
-            self.label = true;
+            self.is_indir = true;
+            self.is_label = true;
             self.base = base;
             self.index = Reg.None;
             self.disp = disp;
-            self.literal = label;
+            self.label = label;
 
             return self;
         }
 
-        fn construct_indir_rip_label(label: str) => ModRM {
+        fn construct_indir_rip_label(arg: AsmArgGlobal) => ModRM {
             self := ModRM();
 
-            self.indir = true;
-            self.label = true;
+            self.is_indir = true;
+            self.is_label = true;
             self.base = Reg.None;
             self.index = Reg.None;
-            self.literal = label;
+            self.label = arg.label;
+            self.label_lib = arg.label_lib;
 
             return self;
         }
@@ -413,9 +503,9 @@ export class ASMX86 {
         };
 
         fn print(modrm: ModRM, size: Size) {
-            if (!modrm.indir) {
-                if (modrm.label) {
-                    io.print(modrm.literal);
+            if (!modrm.is_indir) {
+                if (modrm.is_label) {
+                    io.print(modrm.label);
                 } else {
                     modrm.base->print_reg(size);
                 }
@@ -425,9 +515,9 @@ export class ASMX86 {
             size->print_ptr_size();
             io.print(" ptr [");
 
-            if (modrm.base == Reg.None && modrm.label) {
+            if (modrm.base == Reg.None && modrm.is_label) {
                 io.print("rip + ");
-                io.print(modrm.literal);
+                io.print(modrm.label);
                 io.print("]");
                 return;
             }
@@ -474,10 +564,10 @@ export class ASMX86 {
         fn print(instr: Instr, instrs: Instr[]) {
             if (instr.tag == Tag.COMMENT) {
                 io.print("# ");
-                io.print(instr.modrm.literal);
+                io.print(instr.modrm.label);
                 return;
             } else if (instr.tag == Tag.LABEL) {
-                io.print(instr.modrm.literal);
+                io.print(instr.modrm.label);
                 io.print(":");
                 return;
             } else {
@@ -487,7 +577,7 @@ export class ASMX86 {
             switch (instr.tag) {
                 case Tag.DIRECTIVE => {
                     io.print(".");
-                    io.print(instr.modrm.literal);
+                    io.print(instr.modrm.label);
                 }
 
                 case Tag.PUSH => io.print("push ");
@@ -559,9 +649,9 @@ export class ASMX86 {
                 case ArgType.M => {
                     instr.modrm->print(instr.size);
 
-                    if (instr.modrm.label && instr.modrm.indir && instr.modrm.base != Reg.None) {
+                    if (instr.modrm.is_label && instr.modrm.is_indir && instr.modrm.base != Reg.None) {
                         io.print(" # ");
-                        io.print(instr.modrm.literal);
+                        io.print(instr.modrm.label);
                     }
                 }
                 case ArgType.M_CL => {
@@ -582,9 +672,9 @@ export class ASMX86 {
                     io.print(", ");
                     instr.modrm->print(rhs_size);
 
-                    if (instr.modrm.label && instr.modrm.indir && instr.modrm.base != Reg.None) {
+                    if (instr.modrm.is_label && instr.modrm.is_indir && instr.modrm.base != Reg.None) {
                         io.print(" # ");
-                        io.print(instr.modrm.literal);
+                        io.print(instr.modrm.label);
                     }
                 }
                 case ArgType.MR => {
@@ -592,9 +682,9 @@ export class ASMX86 {
                     io.print(", ");
                     instr.reg->print_reg(instr.size);
 
-                    if (instr.modrm.label && instr.modrm.indir && instr.modrm.base != Reg.None) {
+                    if (instr.modrm.is_label && instr.modrm.is_indir && instr.modrm.base != Reg.None) {
                         io.print(" # ");
-                        io.print(instr.modrm.literal);
+                        io.print(instr.modrm.label);
                     }
                 }
                 case ArgType.MI => {
@@ -602,9 +692,9 @@ export class ASMX86 {
                     io.print(", 0x"); 
                     io.print(uint_to_str(instr.imm64$cast(u64), 16));
 
-                    if (instr.modrm.label && instr.modrm.indir && instr.modrm.base != Reg.None) {
+                    if (instr.modrm.is_label && instr.modrm.is_indir && instr.modrm.base != Reg.None) {
                         io.print(" # ");
-                        io.print(instr.modrm.literal);
+                        io.print(instr.modrm.label);
                     }
                 }
                 case ArgType.MI_CHAR => {
@@ -620,12 +710,23 @@ export class ASMX86 {
                     }
                     io.print("'");
 
-                    if (instr.modrm.label && instr.modrm.indir && instr.modrm.base != Reg.None) {
+                    if (instr.modrm.is_label && instr.modrm.is_indir && instr.modrm.base != Reg.None) {
                         io.print(" # ");
-                        io.print(instr.modrm.literal);
+                        io.print(instr.modrm.label);
                     }
                 }
-                case ArgType.JI => io.print(instrs[instr.goto_offset].modrm.literal);
+                case ArgType.JI => {
+                    if (instr.modrm.is_label) {
+                        instr.modrm->print(instr.size);
+
+                        if (instr.modrm.is_label && instr.modrm.is_indir && instr.modrm.base != Reg.None) {
+                            io.print(" # ");
+                            io.print(instr.modrm.label);
+                        }
+                    } else {
+                        io.print(instrs[instr.goto_offset].modrm.label);
+                    }
+                }
             }
         }
     }
@@ -658,6 +759,7 @@ export class ASMX86 {
     export class Builder {
 
         extend Assembly.Builder;
+        module_name: str;
         source_info: ErrorsAccum.SourceInfo;
         hir: HIR;
         instrs: Instr[];
@@ -669,11 +771,12 @@ export class ASMX86 {
         debug_begin_stmt: bool;
         debug_inserted_prolog: bool;
         
-        export fn construct(source_info: ErrorsAccum.SourceInfo) => Builder {
+        export fn construct(module_name: str, source_info: ErrorsAccum.SourceInfo) => Builder {
             self := Builder();
 
             self.build = build;
 
+            self.module_name = module_name;
             self.source_info = source_info;
 
             self.hir_to_asm_offsets = IntHashMap.construct();
@@ -721,7 +824,7 @@ export class ASMX86 {
             instr.tag = Tag.COMMENT;
             instr.size = Size.None;
             instr.arg_type = ArgType.EMPTY;
-            instr.modrm = ModRM.construct_literal(comment);
+            instr.modrm = ModRM.construct_label(comment, null);
             instr.reg = Reg.None;
 
             self.instrs ..= instr;
@@ -733,7 +836,7 @@ export class ASMX86 {
             instr.tag = Tag.LABEL;
             instr.size = Size.None;
             instr.arg_type = ArgType.EMPTY;
-            instr.modrm = ModRM.construct_literal(directive);
+            instr.modrm = ModRM.construct_label(directive, null);
             instr.reg = Reg.None;
 
             self.instrs ..= instr;
@@ -745,7 +848,7 @@ export class ASMX86 {
             instr.tag = Tag.DIRECTIVE;
             instr.size = Size.None;
             instr.arg_type = ArgType.EMPTY;
-            instr.modrm = ModRM.construct_literal(directive);
+            instr.modrm = ModRM.construct_label(directive, null);
             instr.reg = Reg.None;
 
             self.instrs ..= instr;
@@ -849,86 +952,26 @@ export class ASMX86 {
             self.instrs ..= instr;
         }
 
-        class AsmArg {
-            enum Kind: u8 {
-                Literal,
-                Global,
-                GlobalAddress,
-                OnStack,
-                Ref,
-            }
-            kind: Kind;
-            type: Type;
-            src_info: HIR.SrcInfo;
+        fn insert_jlabel(self: Builder, tag: Tag, size: Size, modrm: ModRM) {
+            instr := Instr();
 
-            fn construct_literal(type: Type, value: u64, src_info: HIR.SrcInfo) => AsmArg {
-                arg := AsmArgLiteral();
-                arg.kind = AsmArg.Kind.Literal;
-                arg.type = type;
-                arg.src_info = src_info;
+            instr.tag = tag;
+            instr.size = size; // TODO why size?
+            instr.arg_type = ArgType.JI;
+            instr.modrm = modrm;
 
-                arg.value = value;
-
-                return arg;
-            }
-
-            fn construct_type(type: Type, src_info: HIR.SrcInfo) => AsmArg {
-                arg := AsmArgGlobal();
-                arg.kind = AsmArg.Kind.GlobalAddress;
-                arg.type = Types.instance.type_raw;
-                arg.src_info = src_info;
-
-                arg.label = type.symbol.label;
-
-                return arg;
-            }
-
-            fn construct_constant(constant: HIR.Const, src_info: HIR.SrcInfo) => AsmArg {
-                if (constant == null) {
-                    return construct_literal(Types.instance.type_raw, 0,  src_info);
-                } else {
-                    arg := AsmArgGlobal();
-                    arg.kind = AsmArg.Kind.GlobalAddress;
-                    arg.type = Types.instance.type_raw;
-                    arg.src_info = src_info;
-
-                    arg.label = constant.name;
-
-                    return arg;
-                }
-            }
-
-            fn construct_constant_size(constant: HIR.Const, src_info: HIR.SrcInfo) => AsmArg {
-                if (constant == null) {
-                    return construct_literal(Types.instance.type_u64, 0, src_info);
-                } else {
-                    return construct_literal(Types.instance.type_u64, constant.mem_size, src_info);
-                }
-            }
+            self.instrs ..= instr;
         }
 
-        class AsmArgLiteral {
-            extend AsmArg;
-            value: u64;
-        }
+        fn insert_call(self: Builder, size: Size, modrm: ModRM) {
+            assert(modrm.is_label);
+            if (modrm.label_lib != null && modrm.label_lib == self.module_name) {
+                self->insert_jlabel(Tag.CALL, size, modrm);
+            } else {
+                modrm.disp = 0xcdcdcdcd; // placeholder
 
-        class AsmArgGlobal {
-            extend AsmArg;
-            label: str;
-        }
-
-        class AsmArgOnStack {
-            extend AsmArg;
-            name: str;
-            stack: i64;
-            stack_reg: Reg;
-        }
-
-        class AsmArgRef {
-            extend AsmArg;
-            parent: AsmArg;
-            name: str;
-            offset: i64;
+                self->insert_rm(Tag.CALL, size, modrm);
+            }
         }
 
         fn get_arg_from_hir(self: Builder, var_id: HIR.VarId) => AsmArg {
@@ -965,14 +1008,14 @@ export class ASMX86 {
 
             if (varr.kind == HIR.Var.Kind.Global) {
                 namespace_node := varr$cast(HIR.VarGlobal).node;
-                label := namespace_node.symbol.label;
 
                 arg := AsmArgGlobal();
                 arg.kind = AsmArg.Kind.Global;
                 arg.type = orig_type;
                 arg.src_info = varr.src_info;
 
-                arg.label = label;
+                arg.label = namespace_node.symbol.label;
+                arg.label_lib = namespace_node.symbol.module_name;
 
                 if (namespace_node.value.kind == Value.Kind.Type) {
                     arg.kind = AsmArg.Kind.GlobalAddress;
@@ -1011,14 +1054,13 @@ export class ASMX86 {
             if (varr.kind == HIR.Var.Kind.LiteralType) {
                 var_builtin := varr$cast(HIR.VarLiteralType);
 
-                name := var_builtin.value->get_name();
-
                 arg := AsmArgGlobal();
                 arg.kind = AsmArg.Kind.GlobalAddress;
                 arg.type = Types.instance.type_raw;
                 arg.src_info = varr.src_info;
 
-                arg.label = name;
+                arg.label = var_builtin.value->get_name();
+                arg.label_lib = var_builtin.value.symbol.module_name;
 
                 return arg;
             }
@@ -1088,13 +1130,13 @@ export class ASMX86 {
 
             if (arg.kind == AsmArg.Kind.Global) {
                 self->push_line_debug_info(arg.src_info, null);
-                self->push_cast_aware_mov(arg.type, size, target_reg, ModRM.construct_indir_rip_label(arg$cast(AsmArgGlobal).label));
+                self->push_cast_aware_mov(arg.type, size, target_reg, ModRM.construct_indir_rip_label(arg$cast(AsmArgGlobal)));
                 return;
             }
 
             if (arg.kind == AsmArg.Kind.GlobalAddress) {
                 self->push_line_debug_info(arg.src_info, null);
-                self->insert_reg_rm(Tag.LEA, Size.Ptr, target_reg, ModRM.construct_indir_rip_label(arg$cast(AsmArgGlobal).label));
+                self->insert_reg_rm(Tag.LEA, Size.Ptr, target_reg, ModRM.construct_indir_rip_label(arg$cast(AsmArgGlobal)));
                 return;
             }
 
@@ -1133,7 +1175,7 @@ export class ASMX86 {
         fn insert_mov_from_reg(self: Builder, size: Size, arg: AsmArg, source_reg: Reg) {
             if (arg.kind == AsmArg.Kind.Global) {
                 self->push_line_debug_info(arg.src_info, null);
-                self->insert_rm_reg(Tag.MOV, size, ModRM.construct_indir_rip_label(arg$cast(AsmArgGlobal).label), source_reg);
+                self->insert_rm_reg(Tag.MOV, size, ModRM.construct_indir_rip_label(arg$cast(AsmArgGlobal)), source_reg);
                 return;
             }
 
@@ -1297,6 +1339,7 @@ export class ASMX86 {
             import "io" take BinaryBuffer
 
             buffer := BinaryBuffer.construct();
+            symbol_offsets := SymbolOffset[0];
 
             total_size: u64;
 
@@ -1304,7 +1347,7 @@ export class ASMX86 {
             while (i < self.instrs.size) {
                 instr := self.instrs[i];
                 instr.opcode_offset = total_size;
-                buffer->push_opcode(self.instrs, i);
+                buffer->push_opcode(self.instrs, i, symbol_offsets);
                 total_size += instr.opcode_size = buffer->size()$cast(u8);
                 buffer->reset();
 
@@ -1423,7 +1466,7 @@ export class ASMX86 {
                         } else {
                                 self->insert_rm_imm(Tag.MOV, Size.Ptr, ModRM.construct_reg(Reg.AX), self.stack_reserved_size);
                                 func_name := "___chkstk_ms";
-                                self->insert_rm(Tag.CALL, Size.Ptr, ModRM.construct_literal(func_name));
+                                self->insert_call(Size.Ptr, ModRM.construct_label(func_name, "kernelbase"));
                                 self->insert_rm_reg(Tag.SUB, Size.Ptr, ModRM.construct_reg(Reg.SP), Reg.AX);
                         }
 
@@ -1740,7 +1783,7 @@ export class ASMX86 {
 
                         // TODO self.inline_symbols
                         if (true && arg_callee.kind == AsmArg.Kind.GlobalAddress) {
-                            self->insert_rm(Tag.CALL, Size.Ptr, ModRM.construct_literal(arg_callee$cast(AsmArgGlobal).label));
+                            self->insert_call(Size.Ptr, ModRM.construct_label(arg_callee$cast(AsmArgGlobal).label, arg_callee$cast(AsmArgGlobal).label_lib));
                         } else {
                             self->insert_mov_to_reg(Size.Ptr, Reg.AX, arg_callee);
                             self->insert_rm(Tag.CALL, Size.Ptr, ModRM.construct_reg(Reg.AX));
@@ -1771,7 +1814,7 @@ export class ASMX86 {
                         // TODO self.inline_symbols
                         if (true) {
                             func_name := "__ketl_rt.new";
-                            self->insert_rm(Tag.CALL, Size.Ptr, ModRM.construct_literal(func_name));
+                            self->insert_call(Size.Ptr, ModRM.construct_label(func_name, "__ketl_rt"));
                         } else { /*
                             push_mov_from_stack_hir(Tag.AX, p_hir_info->callee, Tag.PTRSIZE, p_builder);
                             ketl_asm_x86_insert_rm(p_builder, Tag.CALL, Tag.PTRSIZE, MODRM_REG(Tag.AX));*/
@@ -1807,7 +1850,7 @@ export class ASMX86 {
                         // TODO self.inline_symbols
                         if (true) {
                             func_name := "__ketl_rt.new_array";
-                            self->insert_rm(Tag.CALL, Size.Ptr, ModRM.construct_literal(func_name));
+                            self->insert_call(Size.Ptr, ModRM.construct_label(func_name, "__ketl_rt"));
                         } else { /*
                             push_mov_from_stack_hir(Tag.AX, p_hir_info->callee, Tag.PTRSIZE, p_builder);
                             ketl_asm_x86_insert_rm(p_builder, Tag.CALL, Tag.PTRSIZE, MODRM_REG(Tag.AX));*/
@@ -1839,7 +1882,7 @@ export class ASMX86 {
                         // TODO self.inline_symbols
                         if (true) {
                             func_name := "__ketl_rt.new_slice";
-                            self->insert_rm(Tag.CALL, Size.Ptr, ModRM.construct_literal(func_name));
+                            self->insert_call(Size.Ptr, ModRM.construct_label(func_name, "__ketl_rt"));
                         } else { /*
                             push_mov_from_stack_hir(Tag.AX, p_hir_info->callee, Tag.PTRSIZE, p_builder);
                             ketl_asm_x86_insert_rm(p_builder, Tag.CALL, Tag.PTRSIZE, MODRM_REG(Tag.AX));*/
@@ -1871,7 +1914,7 @@ export class ASMX86 {
                         // TODO self.inline_symbols
                         if (true) {
                             func_name := "__ketl_rt.array_get_value";
-                            self->insert_rm(Tag.CALL, Size.Ptr, ModRM.construct_literal(func_name));
+                            self->insert_call(Size.Ptr, ModRM.construct_label(func_name, "__ketl_rt"));
                         } else { /*
                             push_mov_from_stack_hir(Tag.AX, p_hir_info->callee, Tag.PTRSIZE, p_builder);
                             ketl_asm_x86_insert_rm(p_builder, Tag.CALL, Tag.PTRSIZE, MODRM_REG(Tag.AX));*/
@@ -1905,7 +1948,7 @@ export class ASMX86 {
                         // TODO self.inline_symbols
                         if (true) {
                             func_name := "__ketl_rt.array_set_value";
-                            self->insert_rm(Tag.CALL, Size.Ptr, ModRM.construct_literal(func_name));
+                            self->insert_call(Size.Ptr, ModRM.construct_label(func_name, "__ketl_rt"));
                         } else { /*
                             push_mov_from_stack_hir(Tag.AX, p_hir_info->callee, Tag.PTRSIZE, p_builder);
                             ketl_asm_x86_insert_rm(p_builder, Tag.CALL, Tag.PTRSIZE, MODRM_REG(Tag.AX));*/
@@ -1938,7 +1981,7 @@ export class ASMX86 {
                         // TODO self.inline_symbols
                         if (true) {
                             func_name := "__ketl_rt.append_value";
-                            self->insert_rm(Tag.CALL, Size.Ptr, ModRM.construct_literal(func_name));
+                            self->insert_call(Size.Ptr, ModRM.construct_label(func_name, "__ketl_rt"));
                         } else { /*
                             push_mov_from_stack_hir(Tag.AX, p_hir_info->callee, Tag.PTRSIZE, p_builder);
                             ketl_asm_x86_insert_rm(p_builder, Tag.CALL, Tag.PTRSIZE, MODRM_REG(Tag.AX));*/
@@ -1969,7 +2012,7 @@ export class ASMX86 {
                         // TODO self.inline_symbols
                         if (true) {
                             func_name := "__ketl_rt.append_array";
-                            self->insert_rm(Tag.CALL, Size.Ptr, ModRM.construct_literal(func_name));
+                            self->insert_call(Size.Ptr, ModRM.construct_label(func_name, "__ketl_rt"));
                         } else { /*
                             push_mov_from_stack_hir(Tag.AX, p_hir_info->callee, Tag.PTRSIZE, p_builder);
                             ketl_asm_x86_insert_rm(p_builder, Tag.CALL, Tag.PTRSIZE, MODRM_REG(Tag.AX));*/
@@ -2657,10 +2700,10 @@ export class ASMX86 {
 
         fn write(rex_byte: REXByte, buffer: BinaryBuffer) {
             byte := (rex_byte.prefix & 0b1111) << 4 ;
-            byte |= (rex_byte.w      & 0x1   ) << 3;
-            byte |= (rex_byte.r      & 0x1   ) << 2;
-            byte |= (rex_byte.x      & 0x1   ) << 1;
-            byte |= (rex_byte.b      & 0x1   );
+            byte |= (rex_byte.w      & 0b1   ) << 3;
+            byte |= (rex_byte.r      & 0b1   ) << 2;
+            byte |= (rex_byte.x      & 0b1   ) << 1;
+            byte |= (rex_byte.b      & 0b1   );
             buffer->write_u8(byte);
         }
     }
@@ -2671,9 +2714,9 @@ export class ASMX86 {
         scale_power: u8;
 
         fn write(sib_byte: SIBByte, buffer: BinaryBuffer) {
-            byte := (sib_byte.scale_power & 0x11 ) << 6;
-            byte |= (sib_byte.index       & 0x111) << 3;
-            byte |= (sib_byte.base        & 0x111);
+            byte := (sib_byte.scale_power & 0b11 ) << 6;
+            byte |= (sib_byte.index       & 0b111) << 3;
+            byte |= (sib_byte.base        & 0b111);
             buffer->write_u8(byte);
         }
     }
@@ -2692,9 +2735,9 @@ export class ASMX86 {
         mod: Mod;
 
         fn write(modrm_byte: ModRMByte, buffer: BinaryBuffer) {
-            byte := (modrm_byte.mod$cast(u8) & 0x11 ) << 6;
-            byte |= (modrm_byte.reg          & 0x111) << 3;
-            byte |= (modrm_byte.rm           & 0x111);
+            byte := (modrm_byte.mod$cast(u8) & 0b11 ) << 6;
+            byte |= (modrm_byte.reg          & 0b111) << 3;
+            byte |= (modrm_byte.rm           & 0b111);
             buffer->write_u8(byte);
         }
     }
@@ -2747,7 +2790,7 @@ export class ASMX86 {
     }
 
     fn rex_aware_reg(reg: Reg) => Reg {
-        return reg & (Reg.R8 - 1);
+        return reg & (~Reg.R8);
     }
     
     fn push_postfix_opcode(buffer: BinaryBuffer, instr: Instr, opcode: u8) {
@@ -2764,12 +2807,12 @@ export class ASMX86 {
                 modrm_byte.reg = opcode;
                 modrm_byte.rm = rex_aware_reg(instr.modrm.base)$cast(u8);
 
-                if (!instr.modrm.indir) {
+                if (!instr.modrm.is_indir) {
                     modrm_byte->write(buffer);
                     break;
                 }
 
-                if (instr.modrm.label) {
+                if (instr.modrm.is_label && modrm_byte.rm == Reg.None$cast(u8)) {
                     modrm_byte.rm = Reg.BP$cast(u8);
                     modrm_byte.mod = ModRMByte.Mod.IND;
                     modrm_byte->write(buffer);
@@ -2854,7 +2897,7 @@ export class ASMX86 {
     }
 
         
-    fn push_opcode(buffer: BinaryBuffer, instrs: Instr[], index: u64) {
+    fn push_opcode(buffer: BinaryBuffer, instrs: Instr[], index: u64, symbol_offsets: SymbolOffset[]) {
         instr := instrs[index];
 
         switch (instr.tag) {
@@ -3382,12 +3425,40 @@ export class ASMX86 {
                     case ArgType.M => {
                         push_prefix(buffer, instr);
                         buffer->write_u8(0xff);
-                        push_postfix_opcode(buffer, instr, 2);
+                        if (instr.modrm.is_label && instr.modrm.base == Reg.None) {
+                            symbol_offset := SymbolOffset();
+                            symbol_offset.offset = buffer->size() + 1;
+
+                            symbol_offset.symbol = Symbol();
+                            symbol_offset.symbol.module_name = instr.modrm.label_lib;
+                            symbol_offset.symbol.label = instr.modrm.label;
+
+                            symbol_offsets ..= symbol_offset;
+                            
+                            assert(!instr.modrm.is_indir);
+                            instr.modrm.is_indir = true;
+                            push_postfix_opcode(buffer, instr, 2);
+                            instr.modrm.is_indir = false;
+                        } else {
+                            push_postfix_opcode(buffer, instr, 2);
+                        }
                     }
                     case ArgType.JI => {
                         push_prefix(buffer, instr);
                         buffer->write_u8(0xe8);
-                        diff := instrs[instr.goto_offset].opcode_offset - (instr.opcode_offset + instr.opcode_size);
+                        diff: u64 = 0xcdcdcdcd; // placeholder
+                        if (!instr.modrm.is_label) {
+                            diff = instrs[instr.goto_offset].opcode_offset - (instr.opcode_offset + instr.opcode_size);
+                        } else {                        
+                            symbol_offset := SymbolOffset();
+                            symbol_offset.offset = buffer->size();
+
+                            symbol_offset.symbol = Symbol();
+                            symbol_offset.symbol.module_name = instr.modrm.label_lib;
+                            symbol_offset.symbol.label = instr.modrm.label;
+
+                            symbol_offsets ..= symbol_offset;
+                        }
                         buffer->write_u32(diff$cast(u32));
                     }
                 }
@@ -3400,19 +3471,23 @@ export class ASMX86 {
         }
     }
 
-    export fn compile(assembly: Assembly) => u8[] {
+    export fn compile(assembly: Assembly) => Assembly.Binary {
         self := assembly$cast(ASMX86);
 
         buffer := BinaryBuffer.construct();
+        symbol_offsets := SymbolOffset[0];
 
         i: u64;
         while (i < self.instrs.size) {
-            buffer->push_opcode(self.instrs, i);
+            buffer->push_opcode(self.instrs, i, symbol_offsets);
 
             i += 1;
         }
 
-        return buffer.array;
+        binary := Binary();
+        binary.opcodes = buffer.array;
+        binary.symbol_offsets = symbol_offsets;
+        return binary;
     }
 
 }
